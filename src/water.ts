@@ -24,8 +24,8 @@ export const WATER = {
   maxFloat: 90, // floating petals (within the 600 pool, leaving room for the air); the oldest sinks beyond this
   // Ripples
   maxRipples: 48,
-  rippleLife: 1.5, // s
-  rippleSpeed: 0.25, // world units/s (radius growth)
+  rippleLife: 1.8, // s
+  rippleSpeed: 0.07, // world units/s (radius growth); max radius ≈ 0.13, a small ring on a 0.9-wide river
   rippleWidth: 0.15, // ring half-width as a fraction of the radius
   rippleMinCells: [1.2, 0.6] as const, // ring half-width at least this many cells (cols, rows)
 };
