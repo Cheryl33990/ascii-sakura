@@ -12,7 +12,7 @@ export interface GridSpec {
   lineHeight: number;
 }
 
-export const DEFAULT_GRID: GridSpec = { fontSize: 14, cellAspect: 0.62, lineHeight: 1.15 };
+export const DEFAULT_GRID: GridSpec = { fontSize: 10, cellAspect: 0.62, lineHeight: 1.15 };
 
 export class Grid {
   readonly cellW: number;

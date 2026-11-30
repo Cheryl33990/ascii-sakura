@@ -1,6 +1,6 @@
 # CLAUDE.md — ascii-sakura
 
-櫻花飄落的 ASCII 動畫，畫在 Canvas 上。靈感來自 stackedlol/ascii-sharks（MIT），但程式碼為自行實作。
+櫻花林河道（櫻吹雪）的 ASCII 動畫場景，畫在 Canvas 上。參考構圖：一點透視的櫻花河道，樹冠從左上垂下、右側小路鋪滿花瓣，**橫式寬螢幕**。靈感來自 stackedlol/ascii-sharks（MIT），但程式碼為自行實作。
 
 ## 技術約束（不可違反）
 - TypeScript strict + Vite。**零 runtime 依賴**；devDependencies 只有 typescript / vite / vitest。
@@ -9,27 +9,35 @@
 - 隨機一律用 `mulberry32(seed)` 或 `hash3`，不要用 `Math.random`，確保可重現。
 - 模擬只在 `SakuraEngine.update(dt)` 內進行，固定步長 1/60 s；渲染不得改變模擬狀態。
 
+## 場景座標（scene.ts）
+- 螢幕正規化座標 (u, v)，消失點 `SCENE.vp`；地面點 (x 橫向, z 深度) 投影為 `u = vp.u + x/z`、`v = vp.v + (eye - h)/z`。
+- 每格只屬於一個 `Layer`（sky / canopy / trunk / grass / water / stone / path），並帶 `value`（0..1 強度）與 `depth`（z，用於霧化與花瓣視差）。
+- 樹冠密度用**世界座標**的 fBm，花團才會隨距離自然變小。構圖參數集中在 `SCENE`，不要在別處寫死。
+
 ## 模組分工
 | 檔案 | 責任 |
 |---|---|
-| `src/grid.ts` | 網格尺寸、座標換算、per-cell field |
-| `src/renderer.ts` | 把狀態畫到 canvas；主題色盤；字元 ramp |
+| `src/grid.ts` | 網格尺寸、座標換算 |
+| `src/scene.ts` | 純函式：產生靜態圖層地圖（可測試，不碰 canvas） |
+| `src/noise.ts` | value noise / fBm |
+| `src/renderer.ts` | 靜態場景烘焙成離屏 canvas，每幀 blit；動態層畫在上面 |
 | `src/engine.ts` | 主迴圈、resize、debug overlay |
-| `src/math.ts` | 純函式數學工具（必須有測試） |
-| 之後：`src/petals.ts`、`src/wind.ts`、`src/ground.ts`、`src/tree.ts` | 各階段新增，一個概念一個檔案 |
+| `src/math.ts` | 純函式數學工具 |
+| 之後：`src/petals.ts`、`src/wind.ts`、`src/water.ts` | 各階段新增，一個概念一個檔案 |
 
 ## 效能目標
-- 1920×1080、預設字級下維持 60fps。
-- 花瓣上限 400；渲染時依 alpha 分桶以減少 `fillStyle` 切換。
-- 每幀不配置新陣列（重用 `Float32Array`）。
+- 1920×1080、字級 10px 下維持 60fps；靜態場景只在 resize 時重烘焙（目標 < 150ms）。
+- 花瓣上限 600；依顏色分桶以減少 `fillStyle` 切換。
+- 每幀不配置新陣列。
 
 ## 里程碑（一階段一個 commit，做完要能 `npm run dev` 看到效果）
-1. ✅ 字元網格 + 渲染迴圈 + 環境閃爍 + `?debug`
-2. 花瓣粒子：重力、空氣阻力、橫向擺盪
-3. 風場（noise）+ 滑鼠拖曳吹風
-4. 花瓣翻面：依旋轉角切換字元
-5. 落地堆積（每欄高度）與被風揚起
-6. 櫻花樹（遞迴/L-system）+ 日/夜主題
+1. ✅ 字元網格 + 固定步長主迴圈 + `?debug`
+2. ✅ 靜態構圖：一點透視河道、兩岸櫻花樹冠/樹幹、草地、石岸、花瓣小路、天空；`?view=layers` 圖層檢視
+3. 光影：樹冠受光/背光、路面斑駁樹影、水面倒影（取樣河面上方的樹冠與天空）
+4. 花瓣三層景深（近大快、遠小淡），**從樹冠格子釋放**，重力 + 阻力 + 擺盪
+5. 陣風 → 櫻吹雪大量釋放、樹冠擺動；滑鼠拖曳吹風
+6. 花筏（落水花瓣隨水流漂）、漣漪、路面堆積
+7. 夜櫻主題 + 紙張淺色主題 + blueprint 逐層展示模式
 
 ## 工作規則
 - 每次改動後跑 `npm run typecheck && npm test`，兩者都要過。

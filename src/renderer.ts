@@ -1,101 +1,173 @@
 /**
- * Draws the grid to a canvas. Stage 1 only draws the background dot field:
- *   - every cell gets a faint glyph chosen by its brightness
- *   - brightness comes from a slow ambient shimmer (night air)
- * Later stages layer petals, tree and ground on top through the same cell API.
+ * Draws the scene to a canvas.
+ *
+ * The static scene (stage 2) is rasterised once per resize into an offscreen
+ * canvas and blitted every frame; dynamic layers (petals, wind, ripples) will
+ * draw on top of it. Cells are bucketed by quantised colour so each colour
+ * sets fillStyle once.
  */
 import { Grid } from "./grid";
-import { hash3, smoothstep } from "./math";
+import { hash3, lerp, smoothstep } from "./math";
+import { Layer, type SceneMap } from "./scene";
 
-export type Theme = "night" | "day";
+export type RGB = [number, number, number];
+export type View = "scene" | "layers";
 
-interface Palette {
-  bg: string;
-  /** RGB of the dot field; alpha comes from brightness. */
-  dot: [number, number, number];
-  text: string;
-}
+const BG = "#0b0a10";
+const HAZE: RGB = [196, 210, 228];
 
-const PALETTES: Record<Theme, Palette> = {
-  night: { bg: "#0b0a10", dot: [255, 196, 214], text: "rgba(255,220,230,0.85)" },
-  day: { bg: "#f7f3ef", dot: [120, 60, 80], text: "rgba(60,30,40,0.85)" },
-};
+/** Flat colours for the ?view=layers debug view. */
+const LAYER_DEBUG: RGB[] = [
+  [110, 160, 230], [255, 150, 190], [140, 100, 80], [80, 170, 80],
+  [60, 110, 220], [160, 160, 160], [240, 220, 200],
+];
 
-/** Glyphs from sparse to dense. Index by brightness. */
-export const RAMP = [" ", "·", ".", ":", "∙", "+"] as const;
+/** Glyph ramp from sparse to dense, shared by canopy and path. */
+export const RAMP = [" ", ".", ":", "-", "=", "+", "*", "%", "#", "@"] as const;
 
 export function glyphFor(brightness: number): string {
   const i = Math.min(RAMP.length - 1, Math.max(0, Math.floor(brightness * RAMP.length)));
   return RAMP[i];
 }
 
+const pick = <T>(arr: readonly T[], t: number): T => arr[Math.min(arr.length - 1, Math.floor(t * arr.length))];
+const mix = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+/** Decide glyph + colour for one cell. Returns null for an empty cell. */
+export function shadeCell(map: SceneMap, i: number, c: number, r: number): { ch: string; rgb: RGB } | null {
+  const L = map.layer[i];
+  const val = map.value[i];
+  const z = map.depth[i];
+  const rnd = hash3(c, r, 99);
+  let ch: string;
+  let rgb: RGB;
+
+  switch (L) {
+    case Layer.Sky: {
+      // Daylight sky: a soft dither of light-blue strokes, brighter toward the horizon.
+      if (rnd > 0.45 + 0.25 * (1 - val)) return null;
+      ch = pick(["·", "-", "~", "."], hash3(c, r, 5));
+      rgb = mix([96, 150, 215], [180, 210, 238], 1 - val);
+      return { ch, rgb };
+    }
+    case Layer.Canopy: {
+      // Petal clusters: dense glyphs at the core, airy at the fringes.
+      ch = glyphFor(0.15 + val * 0.8 + (rnd - 0.5) * 0.15);
+      rgb = mix([214, 112, 158], [255, 222, 234], smoothstep(0.15, 0.95, val));
+      break;
+    }
+    case Layer.Trunk: {
+      ch = rnd < 0.7 ? "|" : rnd < 0.85 ? "(" : ")";
+      rgb = [120, 92, 90];
+      break;
+    }
+    case Layer.Grass: {
+      // A few fallen petals already sprinkled on the bank.
+      if (rnd < 0.08) { ch = "."; rgb = [255, 196, 214]; break; }
+      ch = pick([",", "'", ";", "\"", "`"], hash3(c, r, 7));
+      rgb = mix([52, 130, 64], [136, 204, 104], val);
+      break;
+    }
+    case Layer.Water: {
+      if (val < 0.35 && rnd < 0.5) return null; // dark gaps read as depth
+      ch = val > 0.62 ? "≈" : rnd < 0.6 ? "~" : "-";
+      rgb = mix([58, 112, 180], [156, 208, 246], smoothstep(0.3, 0.8, val));
+      break;
+    }
+    case Layer.Stone: {
+      ch = rnd < 0.6 ? "_" : "=";
+      rgb = [150, 142, 140];
+      break;
+    }
+    case Layer.Path: {
+      if (val < 0.08) return null;
+      ch = pick([".", ",", ":", "·", "o", "*"], val * 0.7 + rnd * 0.3);
+      rgb = mix([200, 150, 175], [255, 232, 240], val);
+      break;
+    }
+    default:
+      return null;
+  }
+
+  // Aerial perspective: distant things fade toward the haze colour.
+  const haze = smoothstep(3, 18, z) * 0.75;
+  return { ch, rgb: mix(rgb, HAZE, haze) };
+}
+
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
-  palette: Palette;
+  private cache: HTMLCanvasElement = document.createElement("canvas");
+  private font = "";
 
-  constructor(private canvas: HTMLCanvasElement, private grid: Grid, theme: Theme = "night") {
+  constructor(private canvas: HTMLCanvasElement, private grid: Grid, private view: View = "scene") {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D canvas not supported");
     this.ctx = ctx;
-    this.palette = PALETTES[theme];
   }
 
   /** Match the backing store to the CSS size so glyphs stay crisp on HiDPI. */
   resize(widthPx: number, heightPx: number): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.round(widthPx * this.dpr);
-    this.canvas.height = Math.round(heightPx * this.dpr);
+    for (const cv of [this.canvas, this.cache]) {
+      cv.width = Math.round(widthPx * this.dpr);
+      cv.height = Math.round(heightPx * this.dpr);
+    }
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.ctx.font = `${this.grid.spec.fontSize}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+    this.font = `bold ${this.grid.spec.fontSize}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+    this.ctx.font = this.font;
     this.ctx.textBaseline = "top";
   }
 
-  /** Stage 1 ambient field: a slow, per-cell twinkle so the stage feels alive. */
-  updateAmbient(t: number): void {
-    const { cols, rows, field } = this.grid;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const seed = hash3(c, r, 7);
-        const phase = seed * Math.PI * 2;
-        const speed = 0.25 + seed * 0.5;
-        const twinkle = 0.5 + 0.5 * Math.sin(t * speed + phase);
-        // Most cells stay dim; a few rise to visible dots.
-        const base = seed < 0.55 ? 0 : 0.18 + 0.25 * seed;
-        field[r * cols + c] = base * smoothstep(0.2, 1, twinkle);
+  /** Rasterise the static scene once into the offscreen cache. */
+  bakeScene(map: SceneMap): void {
+    const cx = this.cache.getContext("2d")!;
+    cx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    cx.fillStyle = BG;
+    cx.fillRect(0, 0, this.cache.width, this.cache.height);
+    cx.font = this.font;
+    cx.textBaseline = "top";
+
+    const { cellW, cellH } = this.grid;
+    const buckets = new Map<string, number[]>(); // colour -> [c, r, glyphIndex...]
+    const glyphs: string[] = [];
+    const glyphIdx = new Map<string, number>();
+    const Q = 10; // colour quantisation step
+
+    for (let r = 0; r < map.rows; r++) {
+      for (let c = 0; c < map.cols; c++) {
+        const i = r * map.cols + c;
+        let cell: { ch: string; rgb: RGB } | null;
+        if (this.view === "layers") cell = { ch: "█", rgb: LAYER_DEBUG[map.layer[i]] };
+        else cell = shadeCell(map, i, c, r);
+        if (!cell) continue;
+        const key = `rgb(${cell.rgb.map((x) => Math.round(x / Q) * Q).join(",")})`;
+        let g = glyphIdx.get(cell.ch);
+        if (g === undefined) { g = glyphs.length; glyphs.push(cell.ch); glyphIdx.set(cell.ch, g); }
+        let list = buckets.get(key);
+        if (!list) buckets.set(key, (list = []));
+        list.push(c, r, g);
+      }
+    }
+    for (const [color, list] of buckets) {
+      cx.fillStyle = color;
+      for (let k = 0; k < list.length; k += 3) {
+        cx.fillText(glyphs[list[k + 2]], list[k] * cellW, list[k + 1] * cellH);
       }
     }
   }
 
   draw(): void {
-    const { ctx, grid, palette } = this;
-    const { cols, rows, field, cellW, cellH } = grid;
-    ctx.fillStyle = palette.bg;
-    ctx.fillRect(0, 0, this.canvas.width / this.dpr, this.canvas.height / this.dpr);
-
-    const [dr, dg, db] = palette.dot;
-    // Bucket by alpha level to cut fillStyle changes (big win on large grids).
-    const LEVELS = 6;
-    for (let level = 1; level <= LEVELS; level++) {
-      ctx.fillStyle = `rgba(${dr},${dg},${db},${(level / LEVELS) * 0.9})`;
-      const lo = (level - 1) / LEVELS;
-      const hi = level / LEVELS;
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const b = field[r * cols + c];
-          if (b <= lo || b > hi) continue;
-          const g = glyphFor(b);
-          if (g !== " ") ctx.fillText(g, c * cellW, r * cellH);
-        }
-      }
-    }
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.drawImage(this.cache, 0, 0);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
   }
 
   drawDebug(lines: string[]): void {
     const { ctx } = this;
-    ctx.fillStyle = "rgba(0,0,0,0.6)";
-    ctx.fillRect(8, 8, 220, 16 + lines.length * 16);
+    ctx.fillStyle = "rgba(0,0,0,0.7)";
+    ctx.fillRect(8, 8, 260, 12 + lines.length * 14);
     ctx.fillStyle = "#9fe";
-    lines.forEach((l, i) => ctx.fillText(l, 16, 16 + i * 16));
+    lines.forEach((l, i) => ctx.fillText(l, 16, 14 + i * 14));
   }
 }
