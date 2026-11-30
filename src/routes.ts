@@ -41,3 +41,24 @@ export function themePath(theme: ThemeName, base = "/"): string {
 export function nextTheme(theme: ThemeName): ThemeName {
   return THEME_ORDER[(THEME_ORDER.indexOf(theme) + 1) % THEME_ORDER.length];
 }
+
+/** What the engine must do to show `to` when it is showing `from`. */
+export interface RouteChange {
+  /** Theme to switch to, or null to keep the current one. */
+  theme: ThemeName | null;
+  /** "play" starts (or restarts) the reveal, "stop" leaves it, null keeps the blueprint as is. */
+  blueprint: "play" | "stop" | null;
+}
+
+/**
+ * Bring the engine in line with a route. The address bar, the nav's aria-current and the
+ * canvas all follow the same Route, so leaving /blueprint for any theme page (even the one
+ * the reveal is drawn in) has to stop the reveal. `replay` restarts a running reveal (B key).
+ */
+export function routeChange(from: Route, to: Route, replay = false): RouteChange {
+  const theme = to.theme !== from.theme ? to.theme : null;
+  let blueprint: RouteChange["blueprint"] = null;
+  if (to.blueprint && (replay || !from.blueprint)) blueprint = "play";
+  else if (!to.blueprint && from.blueprint) blueprint = "stop";
+  return { theme, blueprint };
+}

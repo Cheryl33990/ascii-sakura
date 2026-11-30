@@ -56,7 +56,14 @@
         nav .keys { display: none; }
         nav .touch { display: inline; padding: 0 6px; }
       }
-      @media (max-width: 480px) { nav .hint { display: none; } }
+      /* Narrow screens: the keyboard hint is dropped, but touch users keep "drag to blow" (the
+         canvas gives no other sign it is interactive), on its own line under the links so the
+         nav fits even at 320px. */
+      @media (max-width: 480px) {
+        nav { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 32px - var(--safe-l) - var(--safe-r)); }
+        nav .keys { display: none; }
+        nav .touch { flex-basis: 100%; text-align: right; padding: 0 8px 6px; }
+      }
       /* Probe the safe-area insets so the canvas caption can avoid them too (read in main.ts). */
       #safe { position: fixed; visibility: hidden; pointer-events: none;
         padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }

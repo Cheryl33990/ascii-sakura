@@ -1,6 +1,6 @@
 import { SakuraEngine } from "./engine";
 import type { View } from "./renderer";
-import { BLUEPRINT_ROUTE, nextTheme, parseRoute, themePath, type Route } from "./routes";
+import { BLUEPRINT_ROUTE, nextTheme, parseRoute, routeChange, themePath, type Route } from "./routes";
 import { THEMES, css, type ThemeName } from "./theme";
 import { STRINGS, pickLang } from "./i18n";
 
@@ -14,7 +14,8 @@ const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-col
 const VIEWS: readonly View[] = ["scene", "layers", "light"];
 const view = VIEWS.find((v) => v === params.get("view")) ?? "scene";
 const route = parseRoute(location.pathname, location.search, base);
-let theme: ThemeName = route.theme;
+/** What the canvas is showing. The address bar and the nav mark are always written from it. */
+let current: Route = route;
 
 // prefers-reduced-motion, followed live; ?motion=reduce|full overrides it (for testing).
 const motionParam = params.get("motion");
@@ -23,7 +24,7 @@ const reducedMotion = () => (motionParam === "reduce" ? true : motionParam === "
 
 const engine = new SakuraEngine(canvas, {
   view,
-  theme: THEMES[theme],
+  theme: THEMES[route.theme],
   seed: Number(params.get("seed")) || 1,
   debug: params.has("debug"),
   blueprint: route.blueprint,
@@ -46,15 +47,15 @@ function localizeChrome(): void {
 }
 
 /** Page colours and the nav's current-page mark follow the theme. */
-function paintChrome(blueprint: boolean): void {
+function paintChrome({ theme, blueprint }: Route): void {
   const t = THEMES[theme];
   document.body.style.background = css(t.bg);
   themeColor?.setAttribute("content", css(t.bg)); // mobile browser bars match the scene
   document.documentElement.style.setProperty("--ui", css(t.ui));
   document.documentElement.style.setProperty("--bg", css(t.bg));
   for (const a of nav.querySelectorAll<HTMLAnchorElement>("a")) {
-    const current = blueprint ? a.hasAttribute("data-blueprint") : a.dataset.theme === theme;
-    if (current) a.setAttribute("aria-current", "page");
+    const here = blueprint ? a.hasAttribute("data-blueprint") : a.dataset.theme === theme;
+    if (here) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
 }
@@ -73,23 +74,21 @@ function urlFor(r: Route): string {
   return qs ? `${path}?${qs}` : path;
 }
 
-function setTheme(next: ThemeName, push: boolean): void {
-  if (next !== theme) {
-    theme = next;
-    engine.setTheme(THEMES[theme]);
-  }
-  paintChrome(false);
-  const url = urlFor({ theme, blueprint: false });
-  if (push) history.pushState(null, "", url);
-  else history.replaceState(null, "", url);
-}
-
-function playBlueprint(push: boolean): void {
-  engine.playBlueprint();
-  paintChrome(true);
-  const url = urlFor({ theme, blueprint: true });
-  if (push) history.pushState(null, "", url);
-  else history.replaceState(null, "", url);
+/**
+ * Show a route: bring the engine in line (theme and blueprint on/off), mark the nav and,
+ * unless the browser already moved (popstate), write the address. `replay` restarts a
+ * reveal that is already playing (B key, the Blueprint link).
+ */
+function show(to: Route, opts: { replay?: boolean; history?: "push" | "replace" | "none" } = {}): void {
+  const change = routeChange(current, to, opts.replay);
+  if (change.theme) engine.setTheme(THEMES[change.theme]);
+  if (change.blueprint === "play") engine.playBlueprint();
+  else if (change.blueprint === "stop") engine.stopBlueprint();
+  current = to;
+  paintChrome(current);
+  const url = urlFor(current);
+  if (opts.history === "push") history.pushState(null, "", url);
+  else if (opts.history === "replace") history.replaceState(null, "", url);
 }
 
 // Nav links switch in place (no reload); they still work as plain links without JS.
@@ -98,23 +97,19 @@ for (const a of nav.querySelectorAll<HTMLAnchorElement>("a")) {
   a.addEventListener("click", (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // new tab etc.
     e.preventDefault();
-    if (a.hasAttribute("data-blueprint")) playBlueprint(true);
-    else setTheme(a.dataset.theme as ThemeName, true);
+    if (a.hasAttribute("data-blueprint")) show({ theme: current.theme, blueprint: true }, { replay: true, history: "push" });
+    else show({ theme: a.dataset.theme as ThemeName, blueprint: false }, { history: "push" });
   });
 }
 
 window.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-  if (e.code === "KeyT") setTheme(nextTheme(theme), false);
-  else if (e.code === "KeyB") playBlueprint(false);
+  if (e.code === "KeyT") show({ theme: nextTheme(current.theme), blueprint: false }, { history: "replace" });
+  else if (e.code === "KeyB") show({ theme: current.theme, blueprint: true }, { replay: true, history: "replace" });
 });
 
-window.addEventListener("popstate", () => {
-  const r = parseRoute(location.pathname, location.search, base);
-  if (r.theme !== theme) { theme = r.theme; engine.setTheme(THEMES[theme]); }
-  if (r.blueprint) engine.playBlueprint();
-  paintChrome(r.blueprint);
-});
+// Back / forward: the browser has already changed the address; follow it.
+window.addEventListener("popstate", () => show(parseRoute(location.pathname, location.search, base)));
 
 /** Hand the notch / home-bar insets (probed through CSS env()) to the canvas caption. */
 function syncInsets(): void {
@@ -125,5 +120,5 @@ window.addEventListener("resize", syncInsets);
 
 syncInsets();
 localizeChrome();
-paintChrome(route.blueprint);
+paintChrome(current);
 engine.start();
