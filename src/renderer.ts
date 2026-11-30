@@ -162,6 +162,9 @@ export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
   private cache: HTMLCanvasElement = document.createElement("canvas");
+  /** Stage 5: canopy glyphs on a transparent layer, drawn row by row with a wind offset. */
+  private canopyCache: HTMLCanvasElement = document.createElement("canvas");
+  private split = false;
   private font = "";
   // Per-frame petal buckets, allocated once: bucket b holds petal ids in [b*max, b*max + n).
   private petalIds = new Int32Array(PETAL_BUCKETS * PETALS.max);
@@ -177,7 +180,7 @@ export class Renderer {
   /** Match the backing store to the CSS size so glyphs stay crisp on HiDPI. */
   resize(widthPx: number, heightPx: number): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    for (const cv of [this.canvas, this.cache]) {
+    for (const cv of [this.canvas, this.cache, this.canopyCache]) {
       cv.width = Math.round(widthPx * this.dpr);
       cv.height = Math.round(heightPx * this.dpr);
     }
@@ -187,16 +190,37 @@ export class Renderer {
     this.ctx.textBaseline = "top";
   }
 
-  /** Rasterise the static scene once into the offscreen cache. */
-  bakeScene(map: SceneMap, lm: LightMap): void {
-    const cx = this.cache.getContext("2d")!;
+  /** Rasterise the static scene once. In the scene view with a `behind` map (the scene
+   *  without canopy), the backdrop and the canopy go to separate caches so the canopy
+   *  can sway over what it normally hides. */
+  bakeScene(map: SceneMap, lm: LightMap, behind?: { map: SceneMap; lm: LightMap }): void {
+    this.split = this.view === "scene" && behind !== undefined;
+    const bg = this.split ? behind! : { map, lm };
+    this.rasterize(this.cache, true, bg.map, (i, c, r) => {
+      if (this.view === "layers") return { ch: "█", rgb: LAYER_DEBUG[bg.map.layer[i]] };
+      if (this.view === "light") return lightDebugCell(bg.map, bg.lm, i);
+      return shadeCell(bg.map, bg.lm, i, c, r);
+    });
+    this.rasterize(this.canopyCache, false, map, (i, c, r) =>
+      this.split && map.layer[i] === Layer.Canopy ? shadeCell(map, lm, i, c, r) : null);
+  }
+
+  /** Draw every cell `cellAt` returns into a cache, bucketed by quantised colour. */
+  private rasterize(
+    target: HTMLCanvasElement, opaque: boolean, map: SceneMap,
+    cellAt: (i: number, c: number, r: number) => { ch: string; rgb: RGB } | null,
+  ): void {
+    const cx = target.getContext("2d")!;
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    cx.clearRect(0, 0, target.width, target.height);
     cx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    cx.fillStyle = BG;
-    cx.fillRect(0, 0, this.cache.width, this.cache.height);
+    if (opaque) {
+      cx.fillStyle = BG;
+      cx.fillRect(0, 0, target.width, target.height);
+    }
     cx.font = this.font;
     cx.textBaseline = "top";
 
-    const { cellW, cellH } = this.grid;
     const buckets = new Map<string, number[]>(); // colour -> [c, r, glyphIndex...]
     const glyphs: string[] = [];
     const glyphIdx = new Map<string, number>();
@@ -204,11 +228,7 @@ export class Renderer {
 
     for (let r = 0; r < map.rows; r++) {
       for (let c = 0; c < map.cols; c++) {
-        const i = r * map.cols + c;
-        let cell: { ch: string; rgb: RGB } | null;
-        if (this.view === "layers") cell = { ch: "█", rgb: LAYER_DEBUG[map.layer[i]] };
-        else if (this.view === "light") cell = lightDebugCell(map, lm, i);
-        else cell = shadeCell(map, lm, i, c, r);
+        const cell = cellAt(r * map.cols + c, c, r);
         if (!cell) continue;
         const key = `rgb(${cell.rgb.map((x) => Math.round(x / Q) * Q).join(",")})`;
         let g = glyphIdx.get(cell.ch);
@@ -221,15 +241,38 @@ export class Renderer {
     for (const [color, list] of buckets) {
       cx.fillStyle = color;
       for (let k = 0; k < list.length; k += 3) {
-        cx.fillText(glyphs[list[k + 2]], list[k] * cellW, list[k + 1] * cellH);
+        const [px, py] = this.grid.toPx(list[k], list[k + 1]);
+        cx.fillText(glyphs[list[k + 2]], px, py);
       }
     }
   }
 
-  draw(): void {
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.ctx.drawImage(this.cache, 0, 0);
-    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  /** Blit the backdrop, then the canopy with each row shifted by `sway[row]` whole cells.
+   *  Consecutive rows with the same offset go out as one drawImage. */
+  draw(sway?: Int8Array): void {
+    const { ctx, dpr } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.cache, 0, 0);
+    if (this.split) {
+      const W = this.canopyCache.width, H = this.canopyCache.height;
+      const rows = this.grid.rows;
+      let still = !sway || sway.length !== rows;
+      if (!still) { still = true; for (let r = 0; r < rows; r++) if (sway![r] !== 0) { still = false; break; } }
+      if (still || !sway) {
+        ctx.drawImage(this.canopyCache, 0, 0);
+      } else {
+        let r0 = 0;
+        for (let r = 1; r <= rows; r++) {
+          if (r < rows && sway[r] === sway[r0]) continue;
+          const y0 = Math.round(this.grid.toPx(0, r0)[1] * dpr);
+          const y1 = r === rows ? H : Math.round(this.grid.toPx(0, r)[1] * dpr);
+          const dx = Math.round(this.grid.toPx(sway[r0], 0)[0] * dpr);
+          if (y1 > y0) ctx.drawImage(this.canopyCache, 0, y0, W, y1 - y0, dx, y0, W, y1 - y0);
+          r0 = r;
+        }
+      }
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   /** Draw live petals over the blitted scene, one fillStyle per colour bucket.

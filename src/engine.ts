@@ -7,6 +7,7 @@ import { Renderer, type View } from "./renderer";
 import { buildLighting, type LightMap } from "./light";
 import { PETALS, Petals } from "./petals";
 import { buildScene, layerCounts, type SceneMap } from "./scene";
+import { WindField } from "./wind";
 
 export interface EngineOptions {
   grid?: Partial<GridSpec>;
@@ -17,6 +18,8 @@ export interface EngineOptions {
 
 const STEP = 1 / 60; // simulation step in seconds
 const MAX_FRAME = 0.25; // clamp long frames (tab switch) to avoid a spiral of death
+const DRAG_QUEUE = 128; // pointer samples buffered between simulation steps
+const DRAG_MAX_DT = 0.1; // s; longer pauses between pointer samples don't count as a fling
 
 export class SakuraEngine {
   readonly grid: Grid;
@@ -24,6 +27,14 @@ export class SakuraEngine {
   scene!: SceneMap;
   lighting!: LightMap;
   readonly petals: Petals;
+  readonly wind: WindField;
+  /** Pointer drag samples [col, row, vcol, vrow, dt] queued by input handlers and
+   *  applied inside update(), so the simulation stays in the fixed step. */
+  private dragQ = new Float32Array(DRAG_QUEUE * 5);
+  private dragN = 0;
+  private dragging = false;
+  private lastPtr = new Float32Array(3); // col, row, time (s)
+  private ptrCell = new Float32Array(2);
   private readonly seed: number;
   private time = 0;
   private acc = 0;
@@ -35,6 +46,33 @@ export class SakuraEngine {
   private bakeMs = 0;
   private readonly debug: boolean;
   private readonly onResize = () => this.resize();
+  private readonly onDown = (e: PointerEvent) => {
+    this.dragging = true;
+    this.canvas.setPointerCapture?.(e.pointerId);
+    this.grid.toCellExact(e.offsetX, e.offsetY, this.ptrCell);
+    this.lastPtr[0] = this.ptrCell[0];
+    this.lastPtr[1] = this.ptrCell[1];
+    this.lastPtr[2] = e.timeStamp / 1000;
+  };
+  private readonly onMove = (e: PointerEvent) => {
+    if (!this.dragging) return;
+    this.grid.toCellExact(e.offsetX, e.offsetY, this.ptrCell);
+    const t = e.timeStamp / 1000;
+    const dt = t - this.lastPtr[2];
+    if (dt > 1e-3 && this.dragN < DRAG_QUEUE) {
+      const k = this.dragN++ * 5;
+      const dtc = Math.min(dt, DRAG_MAX_DT);
+      this.dragQ[k] = this.ptrCell[0];
+      this.dragQ[k + 1] = this.ptrCell[1];
+      this.dragQ[k + 2] = (this.ptrCell[0] - this.lastPtr[0]) / dt;
+      this.dragQ[k + 3] = (this.ptrCell[1] - this.lastPtr[1]) / dt;
+      this.dragQ[k + 4] = dtc;
+    }
+    this.lastPtr[0] = this.ptrCell[0];
+    this.lastPtr[1] = this.ptrCell[1];
+    this.lastPtr[2] = t;
+  };
+  private readonly onUp = () => { this.dragging = false; };
 
   constructor(private canvas: HTMLCanvasElement, opts: EngineOptions = {}) {
     this.grid = new Grid({ ...DEFAULT_GRID, ...opts.grid });
@@ -42,8 +80,14 @@ export class SakuraEngine {
     this.seed = opts.seed ?? 1;
     this.debug = opts.debug ?? false;
     this.petals = new Petals(this.seed);
+    this.wind = new WindField(this.seed);
     this.resize();
     window.addEventListener("resize", this.onResize);
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("pointerdown", this.onDown);
+    canvas.addEventListener("pointermove", this.onMove);
+    canvas.addEventListener("pointerup", this.onUp);
+    canvas.addEventListener("pointercancel", this.onUp);
   }
 
   start(): void {
@@ -66,6 +110,10 @@ export class SakuraEngine {
   stop(): void {
     cancelAnimationFrame(this.raf);
     window.removeEventListener("resize", this.onResize);
+    this.canvas.removeEventListener("pointerdown", this.onDown);
+    this.canvas.removeEventListener("pointermove", this.onMove);
+    this.canvas.removeEventListener("pointerup", this.onUp);
+    this.canvas.removeEventListener("pointercancel", this.onUp);
   }
 
   private resize(): void {
@@ -76,19 +124,31 @@ export class SakuraEngine {
     const t0 = performance.now();
     this.scene = buildScene(this.grid.cols, this.grid.rows, this.seed);
     this.lighting = buildLighting(this.scene, this.seed);
-    this.renderer.bakeScene(this.scene, this.lighting);
+    // Backdrop the swaying canopy uncovers: the same scene without canopy.
+    const behind = buildScene(this.grid.cols, this.grid.rows, this.seed, { canopy: false });
+    this.renderer.bakeScene(this.scene, this.lighting, { map: behind, lm: buildLighting(behind, this.seed) });
     this.bakeMs = performance.now() - t0;
     this.petals.reset(this.scene, this.lighting.light);
+    this.wind.reset(this.grid.cols, this.grid.rows);
+    this.dragN = 0;
   }
 
   private update(dt: number): void {
     this.time += dt;
-    this.petals.update(dt);
-    // Stage 5+: wind.update(dt) goes here.
+    // Apply queued drags: blow air there and shake petals loose from the crown.
+    for (let k = 0; k < this.dragN; k++) {
+      const q = k * 5;
+      const Q = this.dragQ, c = Q[q], r = Q[q + 1], vc = Q[q + 2], vr = Q[q + 3];
+      this.wind.inject(c, r, vc, vr);
+      this.petals.shedAround(c, r, Math.hypot(vc, vr), Q[q + 4]);
+    }
+    this.dragN = 0;
+    this.wind.update(dt);
+    this.petals.update(dt, this.wind);
   }
 
   private render(): void {
-    this.renderer.draw();
+    this.renderer.draw(this.wind.sway);
     this.renderer.drawPetals(this.petals, this.scene);
     if (this.debug) {
       const counts = layerCounts(this.scene);
@@ -97,6 +157,8 @@ export class SakuraEngine {
         `grid   ${this.grid.cols} x ${this.grid.rows}`,
         `bake   ${this.bakeMs.toFixed(0)} ms`,
         `petals ${this.petals.count}/${PETALS.max}`,
+        `wind   ${this.wind.uAt(this.grid.cols * 0.5, this.grid.rows * 0.3).toFixed(1)} c/s`,
+        `gust   ${this.wind.strength().toFixed(2)}`,
         ...Object.entries(counts).map(([k, n]) => `${k.padEnd(6)} ${n}`),
       ]);
     }

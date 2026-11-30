@@ -114,7 +114,14 @@ export function trunkAt(u: number, v: number, x: number, eye: number = SCENE.eye
   return null;
 }
 
-export function buildScene(cols: number, rows: number, seed = 1): SceneMap {
+export interface SceneOptions {
+  /** false: leave the canopy out and show what lies behind it (used as the backdrop
+   *  that a swaying canopy uncovers). Default true. */
+  canopy?: boolean;
+}
+
+export function buildScene(cols: number, rows: number, seed = 1, opts: SceneOptions = {}): SceneMap {
+  const withCanopy = opts.canopy !== false;
   const n = cols * rows;
   const layer = new Uint8Array(n);
   const value = new Float32Array(n);
@@ -128,11 +135,13 @@ export function buildScene(cols: number, rows: number, seed = 1): SceneMap {
       const i = r * cols + c;
 
       // 1. Canopy occludes everything behind it.
-      const side = canopySide(u);
-      const can = sampleCanopy(u, v, side.x, side.h, seed);
-      if (can.density > 0.35) {
-        layer[i] = Layer.Canopy; value[i] = can.density; depth[i] = can.z;
-        continue;
+      if (withCanopy) {
+        const side = canopySide(u);
+        const can = sampleCanopy(u, v, side.x, side.h, seed);
+        if (can.density > 0.35) {
+          layer[i] = Layer.Canopy; value[i] = can.density; depth[i] = can.z;
+          continue;
+        }
       }
 
       // 2. Trunks.

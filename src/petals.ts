@@ -6,6 +6,9 @@
  * sets its layer (near / mid / far), its on-screen speed (∝ 1/z) and the ground row
  * where it lands and disappears.
  *
+ * Stage 5: petals ride the wind (sampled per petal), sway harder in strong air, and
+ * the canopy sheds far more in gusts or where the viewer drags wind through it.
+ *
  * Units are cells (fractional col / row) and seconds. The pool is a fixed set of typed
  * arrays: nothing is allocated per step. Pure simulation — no canvas.
  */
@@ -29,12 +32,31 @@ export const PETALS = {
   flutter: 0.35, // vertical speed modulation over a sway cycle
   swayAmp: [1.5, 3.5] as const, // cols at speed 1
   swayOmega: [1.4, 3.0] as const, // rad/s
-  swayFollow: 4, // 1/s, how fast vx tracks the sway velocity
+  swayFollow: 4, // 1/s, how fast vx tracks the air speed + sway velocity
   /** Release weights: blossom edges and sunlit faces shed more. */
   edgeWeight: 3,
   litWeight: 1.5,
   tones: 3, // colour tones per layer (render buckets = layers × tones)
+  // Wind response
+  windTumble: 0.08, // extra sway/tumble rate per col/s of wind
+  gustRelease: 8, // release multiplier at full gust: 1 + gustRelease · strength²
+  /** Dragging through the crown: drag speed above `dragShedMin` tears petals off near the pointer. */
+  dragShedMin: 8, // cols/s
+  dragShedFull: 60, // cols/s for the full rate
+  dragShedRate: 160, // petals/s at full drag speed
+  dragShedRadius: [8, 4] as const, // cols, rows (cells are ~2× taller than wide)
+  dragShedTries: 6, // random cells tried per release to find canopy
 };
+
+/** What petals need from the wind; WindField implements it, tests can stub it. */
+export interface WindSample {
+  uAt(col: number, row: number): number;
+  vAt(col: number, row: number): number;
+  /** Gust intensity 0..1. */
+  strength(): number;
+}
+
+const CALM: WindSample = { uAt: () => 0, vAt: () => 0, strength: () => 0 };
 
 /** Which depth layer a z belongs to. */
 export function layerForDepth(z: number): PetalLayer {
@@ -74,6 +96,7 @@ export class Petals {
   private map: SceneMap | null = null;
   /** Per layer: emitter cell indices and cumulative weights for weighted picking. */
   private emit: Int32Array[] = [];
+  private dragAcc = 0;
   private cum: Float32Array[] = [];
   private spawnAcc = new Float32Array(PETAL_LAYERS);
   private rateScale = 1;
@@ -117,37 +140,46 @@ export class Petals {
     return this.emit[L]?.length ?? 0;
   }
 
-  update(dt: number): void {
+  /** Release multiplier for the current gust strength. */
+  static releaseFactor(strength: number): number {
+    return 1 + PETALS.gustRelease * strength * strength;
+  }
+
+  update(dt: number, wind: WindSample = CALM): void {
     const map = this.map;
     if (!map) return;
+    const factor = Petals.releaseFactor(wind.strength());
     for (let L = 0; L < PETAL_LAYERS; L++) {
       if (this.emit[L].length === 0) continue;
-      this.spawnAcc[L] += PETALS.rate[L] * this.rateScale * dt;
+      this.spawnAcc[L] += PETALS.rate[L] * this.rateScale * factor * dt;
       while (this.spawnAcc[L] >= 1) {
         this.spawnAcc[L] -= 1;
         if (this.freeTop === 0) { this.spawnAcc[L] = 0; break; }
-        this.spawn(L, map);
+        this.spawnAt(this.pick(L), map);
       }
     }
 
-    const { drag, flutter, swayFollow, terminal } = PETALS;
+    const { drag, flutter, swayFollow, terminal, windTumble } = PETALS;
     for (let p = 0; p < PETALS.max; p++) {
       if (!this.alive[p]) continue;
       const s = PETALS.speed[this.layer[p]];
-      const th = (this.theta[p] += this.omega[p] * dt);
-      // Vertical: gravity balanced by drag; slows at the ends of each swing like a real petal.
+      const wu = wind.uAt(this.x[p], this.y[p]);
+      const wv = wind.vAt(this.x[p], this.y[p]);
+      const th = (this.theta[p] += this.omega[p] * (1 + Math.abs(wu) * windTumble) * dt);
+      // Vertical: gravity balanced by drag (plus updrafts); slows at the ends of each swing.
       const g = terminal * s * drag * (1 + flutter * Math.sin(2 * th));
-      this.vy[p] += (g - drag * this.vy[p]) * dt;
-      // Horizontal: follow the sway velocity of a pendulum-like oscillation.
-      const target = this.amp[p] * this.omega[p] * Math.cos(th);
-      this.vx[p] += (target - this.vx[p]) * clamp(swayFollow * dt, 0, 1);
+      this.vy[p] += (g + drag * wv * s - drag * this.vy[p]) * dt;
+      // Horizontal: ride the wind (scaled by depth like every on-screen speed) plus the sway.
+      const sway = this.amp[p] * this.omega[p] * Math.cos(th);
+      this.vx[p] += (wu * s + sway - this.vx[p]) * clamp(swayFollow * dt, 0, 1);
       this.x[p] += this.vx[p] * dt;
       this.y[p] += this.vy[p] * dt;
       if (this.y[p] >= this.ground[p] || this.x[p] < -2 || this.x[p] > map.cols + 2) this.kill(p);
     }
   }
 
-  private spawn(L: PetalLayer, map: SceneMap): void {
+  /** Weighted random emitter cell of a layer. */
+  private pick(L: PetalLayer): number {
     const cum = this.cum[L];
     const target = this.rng() * cum[cum.length - 1];
     let lo = 0, hi = cum.length - 1;
@@ -155,10 +187,35 @@ export class Petals {
       const mid = (lo + hi) >> 1;
       if (cum[mid] < target) lo = mid + 1; else hi = mid;
     }
-    const cell = this.emit[L][lo];
+    return this.emit[L][lo];
+  }
+
+  /** Wind dragged through the crown at (col, row) with `speed` cols/s for `dt` seconds:
+   *  tear petals off canopy cells around that point. Call from the simulation step only. */
+  shedAround(col: number, row: number, speed: number, dt: number): void {
+    const map = this.map;
+    if (!map) return;
+    const { dragShedMin, dragShedFull, dragShedRate, dragShedRadius, dragShedTries } = PETALS;
+    this.dragAcc += clamp((speed - dragShedMin) / (dragShedFull - dragShedMin), 0, 1) * dragShedRate * dt;
+    while (this.dragAcc >= 1 && this.freeTop > 0) {
+      this.dragAcc -= 1;
+      for (let t = 0; t < dragShedTries; t++) {
+        const a = this.rng() * Math.PI * 2, d = Math.sqrt(this.rng());
+        const c = Math.floor(col + Math.cos(a) * d * dragShedRadius[0]);
+        const r = Math.floor(row + Math.sin(a) * d * dragShedRadius[1]);
+        if (c < 0 || r < 0 || c >= map.cols || r >= map.rows) continue;
+        const cell = r * map.cols + c;
+        if (map.layer[cell] === Layer.Canopy) { this.spawnAt(cell, map); break; }
+      }
+    }
+    if (this.freeTop === 0) this.dragAcc = 0;
+  }
+
+  private spawnAt(cell: number, map: SceneMap): void {
     const p = this.free[--this.freeTop];
-    const s = PETALS.speed[L];
     const z = map.depth[cell];
+    const L = layerForDepth(z);
+    const s = PETALS.speed[L];
     this.x[p] = (cell % map.cols) + this.rng();
     this.y[p] = Math.floor(cell / map.cols) + this.rng();
     this.vx[p] = 0;
@@ -185,6 +242,7 @@ export class Petals {
     this.alive.fill(0);
     this.count = 0;
     this.spawned = 0;
+    this.dragAcc = 0;
     this.spawnAcc.fill(0);
     for (let k = 0; k < PETALS.max; k++) this.free[k] = PETALS.max - 1 - k;
     this.freeTop = PETALS.max;
