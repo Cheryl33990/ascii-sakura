@@ -7,7 +7,7 @@ import { Renderer, type View } from "./renderer";
 import { buildLighting, type LightMap } from "./light";
 import { PETALS, Petals, type Ground } from "./petals";
 import { Pile } from "./pile";
-import { buildScene, computeFrame, layerCounts, type SceneMap } from "./scene";
+import { LAYER_NAMES, buildScene, computeFrame, layerCounts, type SceneMap } from "./scene";
 import { Ripples } from "./water";
 import { WindField } from "./wind";
 import { DAY, lightFor, type Theme } from "./theme";
@@ -28,6 +28,7 @@ export interface EngineOptions {
 
 const STEP = 1 / 60; // simulation step in seconds
 const MAX_FRAME = 0.25; // clamp long frames (tab switch) to avoid a spiral of death
+const DEBUG_LIVE = 11; // debug overlay lines that change every frame (see render)
 const DRAG_QUEUE = 128; // pointer samples buffered between simulation steps
 const DRAG_MAX_DT = 0.1; // s; longer pauses between pointer samples don't count as a fling
 const RESIZE_SETTLE = 150; // ms; a phone rotation fires a burst of resizes — re-bake once it settles
@@ -59,6 +60,9 @@ export class SakuraEngine {
   private costSum = 0; // ms of update + render work over the current fps window
   private frameMs = 0; // average work per frame: the headroom left under 16.7 ms
   private bakeMs = 0;
+  /** Debug overlay text, allocated once: DEBUG_LIVE lines rewritten each frame, then the
+   *  layer counts, which only change on resize (so they are filled in there). */
+  private readonly debugLines: string[] = new Array<string>(DEBUG_LIVE + LAYER_NAMES.length).fill("");
   private readonly debug: boolean;
   private lightCfg: LightConfig;
   private behind!: SceneMap; // the scene without canopy, the backdrop the sway uncovers
@@ -170,6 +174,10 @@ export class SakuraEngine {
     const frame = computeFrame(w, h);
     this.scene = buildScene(this.grid.cols, this.grid.rows, this.seed, { frame });
     this.behind = buildScene(this.grid.cols, this.grid.rows, this.seed, { canopy: false, frame });
+    if (this.debug) {
+      const counts = layerCounts(this.scene);
+      LAYER_NAMES.forEach((name, k) => (this.debugLines[DEBUG_LIVE + k] = `${name.padEnd(6)} ${counts[name]}`));
+    }
     this.bake();
     this.petals.reset(this.scene, this.lighting.light);
     this.wind.reset(this.grid.cols, this.grid.rows);
@@ -262,21 +270,20 @@ export class SakuraEngine {
     }
     if (this.blueprint) this.renderer.drawBlueprintLabel(this.bp);
     if (this.debug) {
-      const counts = layerCounts(this.scene);
-      this.renderer.drawDebug([
-        `fps    ${this.fps.toFixed(0)}`,
-        `frame  ${this.frameMs.toFixed(1)} ms`,
-        `grid   ${this.grid.cols} x ${this.grid.rows}`,
-        `bake   ${this.bakeMs.toFixed(0)} ms`,
-        `petals ${this.petals.count}/${PETALS.max}`,
-        `float  ${this.petals.floatCount}`,
-        `ripple ${this.ground.ripples.count}`,
-        `piled  ${this.ground.pile.piled}`,
-        `wind   ${this.wind.uAt(this.grid.cols * 0.5, this.grid.rows * 0.3).toFixed(1)} c/s`,
-        `gust   ${this.wind.strength().toFixed(2)}`,
-        `motion ${this.wind.reducedMotion ? "reduced" : "full"}`,
-        ...Object.entries(counts).map(([k, n]) => `${k.padEnd(6)} ${n}`),
-      ]);
+      // Rewrite the live lines in place: no per-frame arrays (layer counts come from resize).
+      const L = this.debugLines;
+      L[0] = `fps    ${this.fps.toFixed(0)}`;
+      L[1] = `frame  ${this.frameMs.toFixed(1)} ms`;
+      L[2] = `grid   ${this.grid.cols} x ${this.grid.rows}`;
+      L[3] = `bake   ${this.bakeMs.toFixed(0)} ms`;
+      L[4] = `petals ${this.petals.count}/${PETALS.max}`;
+      L[5] = `float  ${this.petals.floatCount}`;
+      L[6] = `ripple ${this.ground.ripples.count}`;
+      L[7] = `piled  ${this.ground.pile.piled}`;
+      L[8] = `wind   ${this.wind.uAt(this.grid.cols * 0.5, this.grid.rows * 0.3).toFixed(1)} c/s`;
+      L[9] = `gust   ${this.wind.strength().toFixed(2)}`;
+      L[10] = `motion ${this.wind.reducedMotion ? "reduced" : "full"}`;
+      this.renderer.drawDebug(L);
     }
   }
 
