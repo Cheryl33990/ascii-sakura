@@ -18,7 +18,7 @@
  */
 import { clamp, hash3, mulberry32 } from "./math";
 import type { Pile } from "./pile";
-import { Layer, SCENE, type SceneMap } from "./scene";
+import { Layer, SCENE, type SceneMap, FULL_FRAME, uToCol, vToRow, type Frame } from "./scene";
 import { WATER, cellToGround, projectGround, stepFloat, type Ripples } from "./water";
 
 export enum PetalLayer { Near = 0, Mid = 1, Far = 2 }
@@ -85,8 +85,8 @@ export function layerForDepth(z: number): PetalLayer {
 }
 
 /** Fractional row where the ground at depth z sits on screen. */
-export function groundRow(z: number, rows: number): number {
-  return (SCENE.vp.v + SCENE.eye / z) * rows;
+export function groundRow(z: number, rows: number, frame: Frame = FULL_FRAME): number {
+  return vToRow(SCENE.vp.v + SCENE.eye / z, rows, frame);
 }
 
 /** True when the scene cell is nearer than a petal at depth z, so it hides the petal. */
@@ -244,10 +244,10 @@ export class Petals {
 
   /** Carry a floating petal with the current; it leaves once it floats off screen. */
   private drift(p: number, dt: number, wind: WindSample, map: SceneMap): void {
-    const ok = stepFloat(this.wx[p], this.z[p], dt, this.time, wind.uAt(this.x[p], this.y[p]), map.cols, this.seed, this.tmp);
+    const ok = stepFloat(this.wx[p], this.z[p], dt, this.time, wind.uAt(this.x[p], this.y[p]), map.cols / map.frame.uw, this.seed, this.tmp);
     this.wx[p] = this.tmp[0];
     this.z[p] = this.tmp[1];
-    projectGround(this.tmp[0], this.tmp[1], map.cols, map.rows, this.tmp);
+    projectGround(this.tmp[0], this.tmp[1], map.cols, map.rows, this.tmp, map.frame);
     this.x[p] = this.tmp[0];
     this.y[p] = this.tmp[1];
     if (!ok || this.y[p] >= map.rows || this.x[p] < 0 || this.x[p] >= map.cols) this.kill(p);
@@ -314,7 +314,7 @@ export class Petals {
     for (let t = 0; t < o.tries; t++) {
       const z = o.z[0] + this.rng() * (o.z[1] - o.z[0]);
       const x = o.x[0] + this.rng() * (o.x[1] - o.x[0]);
-      const col = (SCENE.vp.u + x / z) * map.cols;
+      const col = uToCol(SCENE.vp.u + x / z, map.cols, map.frame);
       if (col < 0 || col >= map.cols) continue;
       const y = -this.rng() * o.rowsAbove;
       this.place(col, y, z, -1 - Math.floor(col), map);
@@ -337,7 +337,7 @@ export class Petals {
     this.theta[p] = this.rng() * Math.PI * 2;
     this.omega[p] = PETALS.swayOmega[0] + this.rng() * (PETALS.swayOmega[1] - PETALS.swayOmega[0]);
     this.amp[p] = s * (PETALS.swayAmp[0] + this.rng() * (PETALS.swayAmp[1] - PETALS.swayAmp[0]));
-    this.ground[p] = Math.min(map.rows, groundRow(z, map.rows));
+    this.ground[p] = Math.min(map.rows, groundRow(z, map.rows, map.frame));
     this.tone[p] = Math.floor(hash3(p, key, this.seed) * PETALS.tones);
     this.alive[p] = 1;
     this.count++;

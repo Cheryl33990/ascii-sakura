@@ -11,7 +11,7 @@ import { clamp, hash3, lerp, smoothstep } from "./math";
 import type { LightMap } from "./light";
 import { PETALS, PETAL_LAYERS, layerForDepth, occludes, type Petals } from "./petals";
 import { PILE, type Pile } from "./pile";
-import { Layer, SCENE, type SceneMap } from "./scene";
+import { Layer, SCENE, colToU, type SceneMap } from "./scene";
 import { WATER, type Ripples } from "./water";
 import { DAY, css, type RGB, type Theme } from "./theme";
 import { BLUEPRINT, BLUEPRINT_STEPS, Look, type BlueprintState } from "./blueprint";
@@ -191,6 +191,8 @@ export class Renderer {
   private petalColor: string[] = [];
   private rippleColor: string[] = [];
   private floatColor: string[] = [];
+  /** Safe-area insets (CSS px) the caption keeps clear of: left, bottom. */
+  private insets = [0, 0];
   /** Last baked scene, kept so blueprint mode can be switched on without a resize. */
   private baked: { map: SceneMap; lm: LightMap } | null = null;
 
@@ -213,6 +215,12 @@ export class Renderer {
     this.rippleColor = theme.ripple.map(css);
     this.floatColor = theme.float.map(css);
     this.pileEpoch = -1; // pile glyphs are redrawn in the new colours
+  }
+
+  /** Keep canvas captions clear of a notch / home indicator. */
+  setInsets(left: number, bottom: number): void {
+    this.insets[0] = left;
+    this.insets[1] = bottom;
   }
 
   /** Blueprint mode needs its own cache and per-cell looks; build them on first use. */
@@ -389,7 +397,7 @@ export class Renderer {
     const text = state.step < 0
       ? "BLUEPRINT"
       : `${String(state.step + 1).padStart(2, "0")}/${steps.length}  ${st.zh}  ${st.en}`;
-    const x = 16, y = this.canvas.clientHeight - 44;
+    const x = 16 + this.insets[0], y = this.canvas.clientHeight - 44 - this.insets[1];
     ctx.font = `bold ${Math.round(this.grid.spec.fontSize * 1.6)}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
     const w = Math.max(ctx.measureText(text).width, 160) + 24;
     ctx.fillStyle = "rgba(10,26,52,0.82)";
@@ -534,13 +542,13 @@ export class Renderer {
     rippleN.fill(0);
     for (let k = 0; k < WATER.maxRipples; k++) {
       if (!ripples.alive[k]) continue;
-      ripples.bounds(k, map.cols, map.rows, box);
+      ripples.bounds(k, map.cols, map.rows, box, map.frame);
       for (let r = box[1]; r <= box[3]; r++) for (let c = box[0]; c <= box[2]; c++) {
         const i = r * map.cols + c;
         if (map.layer[i] !== Layer.Water) continue;
         const z = map.depth[i];
-        const x = ((c + 0.5) / map.cols - SCENE.vp.u) * z;
-        const s = ripples.ringAt(k, x, z, map.cols, map.rows);
+        const x = (colToU(c + 0.5, map.cols, map.frame) - SCENE.vp.u) * z;
+        const s = ripples.ringAt(k, x, z, map.cols / map.frame.uw, map.rows / map.frame.vh);
         if (s <= 0) continue;
         const lvl = Math.min(RIPPLE_LEVELS - 1, Math.floor(s * RIPPLE_LEVELS));
         if (rippleN[lvl] >= RIPPLE_CAP) continue;

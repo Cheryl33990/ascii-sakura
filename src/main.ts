@@ -7,6 +7,8 @@ const base = import.meta.env.BASE_URL;
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById("stage") as HTMLCanvasElement;
 const nav = document.querySelector("nav")!;
+const safe = document.getElementById("safe")!;
+const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
 
 const VIEWS: readonly View[] = ["scene", "layers", "light"];
 const view = VIEWS.find((v) => v === params.get("view")) ?? "scene";
@@ -25,6 +27,7 @@ const engine = new SakuraEngine(canvas, {
 function paintChrome(blueprint: boolean): void {
   const t = THEMES[theme];
   document.body.style.background = css(t.bg);
+  themeColor?.setAttribute("content", css(t.bg)); // mobile browser bars match the scene
   document.documentElement.style.setProperty("--ui", css(t.ui));
   document.documentElement.style.setProperty("--bg", css(t.bg));
   for (const a of nav.querySelectorAll<HTMLAnchorElement>("a")) {
@@ -91,5 +94,13 @@ window.addEventListener("popstate", () => {
   paintChrome(r.blueprint);
 });
 
+/** Hand the notch / home-bar insets (probed through CSS env()) to the canvas caption. */
+function syncInsets(): void {
+  const cs = getComputedStyle(safe);
+  engine.renderer.setInsets(parseFloat(cs.paddingLeft) || 0, parseFloat(cs.paddingBottom) || 0);
+}
+window.addEventListener("resize", syncInsets);
+
+syncInsets();
 paintChrome(route.blueprint);
 engine.start();

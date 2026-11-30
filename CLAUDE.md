@@ -13,6 +13,7 @@
 - 螢幕正規化座標 (u, v)，消失點 `SCENE.vp`；地面點 (x 橫向, z 深度) 投影為 `u = vp.u + x/z`、`v = vp.v + (eye - h)/z`。
 - 每格只屬於一個 `Layer`（sky / canopy / trunk / grass / water / stone / path），並帶 `value`（0..1 強度）與 `depth`（z，用於霧化與花瓣視差）。
 - 樹冠密度用**世界座標**的 fBm，花團才會隨距離自然變小。構圖參數集中在 `SCENE`，不要在別處寫死。
+- **取景框 `Frame`**（響應式）：格子 ↔ (u, v) 一律透過 `colToU` / `rowToV` / `uToCol` / `vToRow` 與 `map.frame`，不要再寫 `(c + 0.5) / cols`。`computeFrame(W, H)`：寬高比在 `SCENE.frame.aspect` 內＝原設計（桌機、手機橫向畫面不變）；更直的螢幕保持比例、左右裁切（最窄 `minWidth`）並多露出天空與近景；超寬螢幕左右多露兩岸。
 
 ## 模組分工
 | 檔案 | 責任 |

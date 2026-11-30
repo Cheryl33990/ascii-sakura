@@ -45,11 +45,65 @@ export const SCENE = {
   firstTrunkZ: 1.5,
   nearZ: 0.35,
   farZ: 60,
+  /** Which part of the design plane (u, v) the screen shows, by screen aspect (W / H px). */
+  frame: {
+    /** Aspects drawn exactly as designed (desktop, phone landscape). */
+    aspect: [1.3, 2.4] as const,
+    /** Narrowest design width a portrait screen shows; below this it sees more sky and foreground instead. */
+    minWidth: 0.55,
+    /** At the narrowest: where the vanishing point sits across the screen, and the horizon down it. */
+    vpScreen: { u: 0.74, v: 0.52 },
+  },
 };
+
+/** The design-plane window shown on screen: column c ↦ u = u0 + (c + ½)/cols · uw, row r likewise. */
+export interface Frame {
+  u0: number;
+  uw: number;
+  v0: number;
+  vh: number;
+}
+
+export const FULL_FRAME: Frame = { u0: 0, uw: 1, v0: 0, vh: 1 };
+
+/**
+ * Frame for a screen of `widthPx` × `heightPx`. Within SCENE.frame.aspect the design fills the
+ * screen as before. Narrower screens keep proportions (no squeeze): they show a slice of the
+ * width — never less than minWidth — and, once at that limit, extra sky and foreground, easing
+ * the vanishing point toward vpScreen. Wider screens show more of both banks.
+ */
+export function computeFrame(widthPx: number, heightPx: number): Frame {
+  const A = widthPx / Math.max(1, heightPx);
+  const { aspect: [lo, hi], minWidth, vpScreen } = SCENE.frame;
+  const { vp } = SCENE;
+  if (A > hi) {
+    const uw = A / hi;
+    return { u0: vp.u - vp.u * uw, uw, v0: 0, vh: 1 };
+  }
+  if (A >= lo) return { ...FULL_FRAME };
+  const uw = Math.max(A / lo, minWidth);
+  const vh = (uw * lo) / A; // same design-units-per-pixel ratio as at A = lo
+  // 0 at the edge of the designed range … 1 at the narrowest crop.
+  const t = clamp((1 - uw) / (1 - minWidth), 0, 1);
+  const fu = vp.u + (vpScreen.u - vp.u) * t;
+  const fv = vp.v + (vpScreen.v - vp.v) * t;
+  return { u0: vp.u - fu * uw, uw, v0: vp.v - fv * vh, vh };
+}
+
+/** Design u of a (fractional) column coordinate x; cell c's centre is x = c + 0.5. */
+export const colToU = (x: number, cols: number, f: Frame): number => f.u0 + (x / cols) * f.uw;
+/** Design v of a (fractional) row coordinate y; cell r's centre is y = r + 0.5. */
+export const rowToV = (y: number, rows: number, f: Frame): number => f.v0 + (y / rows) * f.vh;
+/** Column coordinate of design u. */
+export const uToCol = (u: number, cols: number, f: Frame): number => ((u - f.u0) / f.uw) * cols;
+/** Row coordinate of design v. */
+export const vToRow = (v: number, rows: number, f: Frame): number => ((v - f.v0) / f.vh) * rows;
 
 export interface SceneMap {
   cols: number;
   rows: number;
+  /** The design-plane window these cells cover. */
+  frame: Frame;
   layer: Uint8Array;
   value: Float32Array;
   depth: Float32Array;
@@ -118,6 +172,8 @@ export interface SceneOptions {
   /** false: leave the canopy out and show what lies behind it (used as the backdrop
    *  that a swaying canopy uncovers). Default true. */
   canopy?: boolean;
+  /** Design-plane window to cover (see computeFrame). Default: the whole design. */
+  frame?: Frame;
 }
 
 export function buildScene(cols: number, rows: number, seed = 1, opts: SceneOptions = {}): SceneMap {
@@ -127,11 +183,12 @@ export function buildScene(cols: number, rows: number, seed = 1, opts: SceneOpti
   const value = new Float32Array(n);
   const depth = new Float32Array(n);
   const { vp, eye, river, stone, path, farZ } = SCENE;
+  const frame = opts.frame ?? FULL_FRAME;
 
   for (let r = 0; r < rows; r++) {
-    const v = (r + 0.5) / rows;
+    const v = rowToV(r + 0.5, rows, frame);
     for (let c = 0; c < cols; c++) {
-      const u = (c + 0.5) / cols;
+      const u = colToU(c + 0.5, cols, frame);
       const i = r * cols + c;
 
       // 1. Canopy occludes everything behind it.
@@ -173,7 +230,7 @@ export function buildScene(cols: number, rows: number, seed = 1, opts: SceneOpti
       }
     }
   }
-  return { cols, rows, layer, value, depth };
+  return { cols, rows, frame, layer, value, depth };
 }
 
 export function layerCounts(map: SceneMap): Record<string, number> {

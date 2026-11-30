@@ -11,7 +11,7 @@
  * over its outer part the way drifts gather at a path's edges.
  */
 import { mulberry32 } from "./math";
-import { Layer, SCENE, type SceneMap } from "./scene";
+import { Layer, SCENE, colToU, type SceneMap } from "./scene";
 
 export const PILE = {
   maxLevel: 3,
@@ -85,7 +85,7 @@ export class Pile {
     const r = Math.floor(cell / map.cols), c = cell % map.cols;
     const lo = this.rowMin[r], hi = this.rowMax[r];
     if (lo < 0 || (c >= lo && c <= hi)) return false;
-    const x = ((c + 0.5) / map.cols - SCENE.vp.u) * map.depth[cell];
+    const x = (colToU(c + 0.5, map.cols, map.frame) - SCENE.vp.u) * map.depth[cell];
     const [p0, p1] = SCENE.path;
     if (x < p0 - PILE.sweepWorld || x > p1 + PILE.sweepWorld) return false;
     // Settle somewhere in the outer part of the path on the side it came from, then walk

@@ -7,7 +7,7 @@ import { Renderer, type View } from "./renderer";
 import { buildLighting, type LightMap } from "./light";
 import { PETALS, Petals, type Ground } from "./petals";
 import { Pile } from "./pile";
-import { buildScene, layerCounts, type SceneMap } from "./scene";
+import { buildScene, computeFrame, layerCounts, type SceneMap } from "./scene";
 import { Ripples } from "./water";
 import { WindField } from "./wind";
 import { DAY, lightFor, type Theme } from "./theme";
@@ -28,6 +28,7 @@ const STEP = 1 / 60; // simulation step in seconds
 const MAX_FRAME = 0.25; // clamp long frames (tab switch) to avoid a spiral of death
 const DRAG_QUEUE = 128; // pointer samples buffered between simulation steps
 const DRAG_MAX_DT = 0.1; // s; longer pauses between pointer samples don't count as a fling
+const RESIZE_SETTLE = 150; // ms; a phone rotation fires a burst of resizes — re-bake once it settles
 
 export class SakuraEngine {
   readonly grid: Grid;
@@ -66,7 +67,11 @@ export class SakuraEngine {
   private readonly onKey = (e: KeyboardEvent) => {
     if (this.blueprint && e.code === "Space") { this.bpReplay = true; e.preventDefault(); }
   };
-  private readonly onResize = () => this.resize();
+  private resizeTimer = 0;
+  private readonly onResize = () => {
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => this.resize(), RESIZE_SETTLE);
+  };
   private readonly isScene: boolean;
   private readonly onDown = (e: PointerEvent) => {
     this.dragging = true;
@@ -139,6 +144,7 @@ export class SakuraEngine {
   stop(): void {
     cancelAnimationFrame(this.raf);
     window.removeEventListener("resize", this.onResize);
+    clearTimeout(this.resizeTimer);
     window.removeEventListener("keydown", this.onKey);
     this.canvas.removeEventListener("pointerdown", this.onDown);
     this.canvas.removeEventListener("pointermove", this.onMove);
@@ -151,8 +157,10 @@ export class SakuraEngine {
     const h = this.canvas.clientHeight || window.innerHeight;
     this.grid.resize(w, h);
     this.renderer.resize(w, h);
-    this.scene = buildScene(this.grid.cols, this.grid.rows, this.seed);
-    this.behind = buildScene(this.grid.cols, this.grid.rows, this.seed, { canopy: false });
+    // Portrait / ultra-wide screens see a proportionate window of the design, not a squeezed one.
+    const frame = computeFrame(w, h);
+    this.scene = buildScene(this.grid.cols, this.grid.rows, this.seed, { frame });
+    this.behind = buildScene(this.grid.cols, this.grid.rows, this.seed, { canopy: false, frame });
     this.bake();
     this.petals.reset(this.scene, this.lighting.light);
     this.wind.reset(this.grid.cols, this.grid.rows);

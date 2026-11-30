@@ -12,7 +12,7 @@
  */
 import { clamp, hash3, lerp, smoothstep } from "./math";
 import { fbm } from "./noise";
-import { Layer, SCENE, canopyField, canopySide, sampleCanopy, trunkAt, type SceneMap } from "./scene";
+import { Layer, SCENE, canopyField, canopySide, colToU, rowToV, sampleCanopy, trunkAt, type SceneMap } from "./scene";
 
 type Range = readonly [number, number];
 export type Vec3 = readonly [number, number, number]; // (x lateral, h height, z depth)
@@ -181,12 +181,12 @@ export function buildLighting(map: SceneMap, seed = 1, cfg: LightConfig = LIGHT)
   const S = cfg.reflSamples;
 
   for (let r = 0; r < rows; r++) {
-    const v = (r + 0.5) / rows;
+    const v = rowToV(r + 0.5, rows, map.frame);
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       const L = map.layer[i];
       if (L !== Layer.Canopy && L !== Layer.Path && L !== Layer.Water) continue;
-      const u = (c + 0.5) / cols;
+      const u = colToU(c + 0.5, cols, map.frame);
       const z = map.depth[i];
 
       if (L === Layer.Canopy) {

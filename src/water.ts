@@ -9,7 +9,7 @@
  */
 import { clamp } from "./math";
 import { valueNoise } from "./noise";
-import { SCENE, type SceneMap } from "./scene";
+import { SCENE, type SceneMap, FULL_FRAME, colToU, uToCol, vToRow, type Frame } from "./scene";
 
 export const WATER = {
   // Current (world units/s, toward the viewer = −z)
@@ -31,15 +31,17 @@ export const WATER = {
 };
 
 /** Project a point on the ground/water plane to fractional cell coordinates. */
-export function projectGround(x: number, z: number, cols: number, rows: number, out: Float32Array): void {
-  out[0] = (SCENE.vp.u + x / z) * cols;
-  out[1] = (SCENE.vp.v + SCENE.eye / z) * rows;
+export function projectGround(
+  x: number, z: number, cols: number, rows: number, out: Float32Array, frame: Frame = FULL_FRAME,
+): void {
+  out[0] = uToCol(SCENE.vp.u + x / z, cols, frame);
+  out[1] = vToRow(SCENE.vp.v + SCENE.eye / z, rows, frame);
 }
 
 /** World point (x, z) on the ground plane behind a cell, using the scene depth. */
 export function cellToGround(map: SceneMap, cell: number, out: Float32Array): void {
   const z = map.depth[cell];
-  const u = ((cell % map.cols) + 0.5) / map.cols;
+  const u = colToU((cell % map.cols) + 0.5, map.cols, map.frame);
   out[0] = (u - SCENE.vp.u) * z;
   out[1] = z;
 }
@@ -95,21 +97,22 @@ export class Ripples {
   }
 
   /** Screen bounding box [c0, r0, c1, r1] (inclusive cells) of ripple k's ring. */
-  bounds(k: number, cols: number, rows: number, out: Int32Array): void {
+  bounds(k: number, cols: number, rows: number, out: Int32Array, frame: Frame = FULL_FRAME): void {
     const { vp, eye } = SCENE;
     const x = this.x[k], z = this.z[k];
     const R = this.radius(k) * (1 + WATER.rippleWidth) + 0.02;
     const zn = Math.max(SCENE.nearZ, z - R), zf = z + R;
     const uL = Math.min((vp.u + (x - R) / zn), (vp.u + (x - R) / zf));
     const uR = Math.max((vp.u + (x + R) / zn), (vp.u + (x + R) / zf));
-    out[0] = Math.max(0, Math.floor(uL * cols) - 1);
-    out[2] = Math.min(cols - 1, Math.ceil(uR * cols) + 1);
-    out[1] = Math.max(0, Math.floor((vp.v + eye / zf) * rows) - 1);
-    out[3] = Math.min(rows - 1, Math.ceil((vp.v + eye / zn) * rows) + 1);
+    out[0] = Math.max(0, Math.floor(uToCol(uL, cols, frame)) - 1);
+    out[2] = Math.min(cols - 1, Math.ceil(uToCol(uR, cols, frame)) + 1);
+    out[1] = Math.max(0, Math.floor(vToRow(vp.v + eye / zf, rows, frame)) - 1);
+    out[3] = Math.min(rows - 1, Math.ceil(vToRow(vp.v + eye / zn, rows, frame)) + 1);
   }
 
   /** How strongly the ring of ripple k covers a ground point (x, z): 0 off the ring.
-   *  The ring is at least about a cell wide in both screen directions. */
+   *  The ring is at least about a cell wide in both screen directions. `cols` / `rows` are
+   *  cells per unit of design u / v (map.cols / frame.uw, map.rows / frame.vh). */
   ringAt(k: number, x: number, z: number, cols: number, rows: number): number {
     const R = this.radius(k);
     const dx = x - this.x[k], dz = z - this.z[k];
@@ -127,7 +130,7 @@ export class Ripples {
 }
 
 /** Advance one floating petal at world (x, z) by dt. `windU` is the air speed in cols/s at
- *  its cell. Writes the new (x, z) into out; returns false once it has floated off screen. */
+ *  its cell; `cols` is cells per unit of design u (map.cols / frame.uw). Writes the new (x, z) into out; returns false once it has floated off screen. */
 export function stepFloat(
   x: number, z: number, dt: number, time: number, windU: number, cols: number, seed: number, out: Float32Array,
 ): boolean {
