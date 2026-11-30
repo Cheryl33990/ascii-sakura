@@ -22,6 +22,8 @@ export interface EngineOptions {
   theme?: Theme;
   /** Stage 7: start as a line drawing and colour the scene in layer by layer. */
   blueprint?: boolean;
+  /** prefers-reduced-motion: no gusts or canopy sway, fewer petals. Drags still blow. */
+  reducedMotion?: boolean;
 }
 
 const STEP = 1 / 60; // simulation step in seconds
@@ -54,6 +56,8 @@ export class SakuraEngine {
   private fps = 0;
   private fpsFrames = 0;
   private fpsTimer = 0;
+  private costSum = 0; // ms of update + render work over the current fps window
+  private frameMs = 0; // average work per frame: the headroom left under 16.7 ms
   private bakeMs = 0;
   private readonly debug: boolean;
   private lightCfg: LightConfig;
@@ -114,6 +118,7 @@ export class SakuraEngine {
     this.petals = new Petals(this.seed);
     this.wind = new WindField(this.seed);
     this.ground = { ripples: new Ripples(), pile: new Pile(this.seed) };
+    this.setReducedMotion(opts.reducedMotion ?? false);
     this.resize();
     window.addEventListener("resize", this.onResize);
     window.addEventListener("keydown", this.onKey);
@@ -127,6 +132,7 @@ export class SakuraEngine {
   start(): void {
     this.last = performance.now();
     const frame = (now: number) => {
+      const t0 = performance.now();
       const elapsed = Math.min((now - this.last) / 1000, MAX_FRAME);
       this.last = now;
       this.acc += elapsed;
@@ -134,10 +140,11 @@ export class SakuraEngine {
         this.update(STEP);
         this.acc -= STEP;
       }
-      this.trackFps(elapsed);
       // A 0×0 viewport (hidden iframe, collapsed pane) has nothing to draw, and drawImage of a
       // 0-sized cache throws, which would end this loop for good. Skip until a resize gives area.
       if (this.canvas.width > 0 && this.canvas.height > 0) this.render();
+      this.costSum += performance.now() - t0;
+      this.trackFps(elapsed);
       this.raf = requestAnimationFrame(frame);
     };
     this.raf = requestAnimationFrame(frame);
@@ -188,6 +195,12 @@ export class SakuraEngine {
     this.lightCfg = lightFor(theme);
     this.renderer.setTheme(theme);
     this.bake();
+  }
+
+  /** Follow prefers-reduced-motion; takes effect at the next simulation step. */
+  setReducedMotion(on: boolean): void {
+    this.wind.reducedMotion = on;
+    this.petals.reducedMotion = on;
   }
 
   /** Start (or restart) the blueprint reveal. Applied at the next simulation step. */
@@ -252,6 +265,7 @@ export class SakuraEngine {
       const counts = layerCounts(this.scene);
       this.renderer.drawDebug([
         `fps    ${this.fps.toFixed(0)}`,
+        `frame  ${this.frameMs.toFixed(1)} ms`,
         `grid   ${this.grid.cols} x ${this.grid.rows}`,
         `bake   ${this.bakeMs.toFixed(0)} ms`,
         `petals ${this.petals.count}/${PETALS.max}`,
@@ -260,6 +274,7 @@ export class SakuraEngine {
         `piled  ${this.ground.pile.piled}`,
         `wind   ${this.wind.uAt(this.grid.cols * 0.5, this.grid.rows * 0.3).toFixed(1)} c/s`,
         `gust   ${this.wind.strength().toFixed(2)}`,
+        `motion ${this.wind.reducedMotion ? "reduced" : "full"}`,
         ...Object.entries(counts).map(([k, n]) => `${k.padEnd(6)} ${n}`),
       ]);
     }
@@ -270,6 +285,8 @@ export class SakuraEngine {
     this.fpsTimer += elapsed;
     if (this.fpsTimer >= 0.5) {
       this.fps = this.fpsFrames / this.fpsTimer;
+      this.frameMs = this.costSum / this.fpsFrames;
+      this.costSum = 0;
       this.fpsFrames = 0;
       this.fpsTimer = 0;
     }

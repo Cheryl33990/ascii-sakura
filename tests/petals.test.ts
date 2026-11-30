@@ -23,6 +23,16 @@ describe("Petals", () => {
     expect(Array.from(a.y)).toEqual(Array.from(b.y));
   });
 
+  it("releases fewer petals with reduced motion, but still some", () => {
+    const normal = run(1);
+    const calm = new Petals(1);
+    calm.reducedMotion = true;
+    calm.reset(map, light);
+    for (let t = 0; t < 1; t += STEP) calm.update(STEP);
+    expect(calm.count).toBeGreaterThan(0);
+    expect(calm.count).toBeLessThanOrEqual(Math.ceil(normal.count * PETALS.reducedRate) + 1);
+  });
+
   it("has emitters in every layer", () => {
     const p = new Petals(1);
     p.reset(map, light);

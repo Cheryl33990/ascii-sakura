@@ -52,6 +52,9 @@ export class WindField {
   /** Canopy row offsets in whole cells (−swayMax..swayMax), one per screen row. */
   sway = new Int8Array(0);
   time = 0;
+  /** prefers-reduced-motion: no gusts (so no blizzards and no canopy sway); the breeze,
+   *  turbulence and the viewer's own drags still work. */
+  reducedMotion = false;
 
   private rows = 0;
   private cols = 0;
@@ -85,7 +88,7 @@ export class WindField {
 
   /** Signed gust wind speed right now (cols/s), 0 when calm. */
   gustSpeed(): number {
-    if (this.gustT < 0) return 0;
+    if (this.gustT < 0 || this.reducedMotion) return 0;
     const t = this.gustT / this.gustLen;
     const a = WIND.gustAttack;
     const env = t < a ? smoothstep(0, a, t) : 1 - smoothstep(a, 1, t);

@@ -27,6 +27,7 @@ describe("STRINGS", () => {
     for (const t of Object.values(STRINGS)) {
       for (const name of THEME_ORDER) expect(t.themes[name].length).toBeGreaterThan(0);
       expect(t.blueprint.length).toBeGreaterThan(0);
+      expect(t.sceneLabel.length).toBeGreaterThan(0);
     }
   });
 });

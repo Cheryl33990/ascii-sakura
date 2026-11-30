@@ -43,6 +43,7 @@ export const PETALS = {
   edgeWeight: 3,
   litWeight: 1.5,
   tones: 3, // colour tones per layer (render buckets = layers × tones)
+  reducedRate: 0.4, // release multiplier under prefers-reduced-motion (canopy and overhead)
   // Wind response
   windTumble: 0.08, // extra sway/tumble rate per col/s of wind
   gustRelease: 8, // release multiplier at full gust: 1 + gustRelease · strength²
@@ -130,6 +131,8 @@ export class Petals {
   private spawnAcc = new Float32Array(PETAL_LAYERS);
   private overheadAcc = 0;
   private rateScale = 1;
+  /** prefers-reduced-motion: release fewer petals (PETALS.reducedRate). */
+  reducedMotion = false;
 
   constructor(private readonly seed = 1) {
     this.rng = mulberry32(seed);
@@ -179,7 +182,7 @@ export class Petals {
     const map = this.map;
     if (!map) return;
     this.time += dt;
-    const factor = Petals.releaseFactor(wind.strength());
+    const factor = Petals.releaseFactor(wind.strength()) * (this.reducedMotion ? PETALS.reducedRate : 1);
     for (let L = 0; L < PETAL_LAYERS; L++) {
       if (this.emit[L].length === 0) continue;
       this.spawnAcc[L] += PETALS.rate[L] * this.rateScale * factor * dt;

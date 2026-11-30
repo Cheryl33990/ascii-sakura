@@ -16,19 +16,27 @@ const view = VIEWS.find((v) => v === params.get("view")) ?? "scene";
 const route = parseRoute(location.pathname, location.search, base);
 let theme: ThemeName = route.theme;
 
+// prefers-reduced-motion, followed live; ?motion=reduce|full overrides it (for testing).
+const motionParam = params.get("motion");
+const reduceQuery = matchMedia("(prefers-reduced-motion: reduce)");
+const reducedMotion = () => (motionParam === "reduce" ? true : motionParam === "full" ? false : reduceQuery.matches);
+
 const engine = new SakuraEngine(canvas, {
   view,
   theme: THEMES[theme],
   seed: Number(params.get("seed")) || 1,
   debug: params.has("debug"),
   blueprint: route.blueprint,
+  reducedMotion: reducedMotion(),
 });
+reduceQuery.addEventListener("change", () => engine.setReducedMotion(reducedMotion()));
 
 /** Nav text in the browser's language (?lang= overrides). */
 function localizeChrome(): void {
   const t = STRINGS[pickLang(location.search, navigator.languages ?? [navigator.language])];
   document.documentElement.lang = t.htmlLang;
   nav.setAttribute("aria-label", t.navLabel);
+  canvas.setAttribute("aria-label", t.sceneLabel);
   for (const a of nav.querySelectorAll<HTMLAnchorElement>("a")) {
     a.textContent = a.hasAttribute("data-blueprint") ? t.blueprint : t.themes[a.dataset.theme as ThemeName];
   }

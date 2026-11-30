@@ -38,6 +38,19 @@ describe("WindField", () => {
     expect(peak).toBeLessThanOrEqual(WIND.gustStrength[1]);
   });
 
+  it("brings no gusts and keeps the canopy still with reduced motion, but still takes drags", () => {
+    const w = field();
+    w.reducedMotion = true;
+    for (let t = 0; t < 2 * WIND.gustGap[1]; t += STEP) {
+      w.update(STEP);
+      expect(w.strength()).toBe(0);
+      expect(w.sway.every((s) => s === 0)).toBe(true);
+    }
+    w.inject(cols / 2, rows / 2, 40, 0);
+    w.update(STEP);
+    expect(w.uAt(cols / 2, rows / 2)).toBeGreaterThan(WIND.breeze * (1 + WIND.turbulence));
+  });
+
   it("is a light breeze when calm", () => {
     const w = field();
     w.update(STEP);
