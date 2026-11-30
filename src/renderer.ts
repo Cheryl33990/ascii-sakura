@@ -637,11 +637,11 @@ export class Renderer {
     }
   }
 
-  drawDebug(lines: string[]): void {
+  drawDebug(lines: readonly string[]): void {
     const { ctx } = this;
     ctx.fillStyle = "rgba(0,0,0,0.7)";
     ctx.fillRect(8, 8, 260, 12 + lines.length * 14);
     ctx.fillStyle = "#9fe";
-    lines.forEach((l, i) => ctx.fillText(l, 16, 14 + i * 14));
+    for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 16, 14 + i * 14);
   }
 }

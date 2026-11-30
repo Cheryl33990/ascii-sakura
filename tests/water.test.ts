@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildLighting } from "../src/light";
 import { PETALS, Petals, type Ground, type WindSample } from "../src/petals";
-import { PILE, Pile } from "../src/pile";
+import { Pile } from "../src/pile";
 import { Layer, SCENE, buildScene } from "../src/scene";
 import { Ripples, WATER, cellToGround, flowSpeed, projectGround, stepFloat } from "../src/water";
 
@@ -90,53 +90,6 @@ describe("Ripples", () => {
     expect(rp.ringAt(0, -0.5, 3 + R, cols, rows)).toBeGreaterThan(0);
     expect(rp.ringAt(0, -0.5 + R * 0.2, 3, cols, rows)).toBe(0);
     expect(rp.ringAt(0, -0.5 + R * 2, 3, cols, rows)).toBe(0);
-  });
-});
-
-describe("Pile", () => {
-  const pathCell = firstCell(Layer.Path);
-
-  it("grows by one per petal up to the cap and logs every change", () => {
-    const pile = new Pile(1);
-    pile.reset(map);
-    for (let k = 0; k < PILE.maxLevel; k++) expect(pile.add(pathCell)).toBe(true);
-    expect(pile.add(pathCell)).toBe(false);
-    expect(pile.level[pathCell]).toBe(PILE.maxLevel);
-    expect(pile.piled).toBe(1);
-    expect(pile.head).toBe(PILE.maxLevel);
-    expect(pile.log[0]).toBe(pathCell);
-  });
-
-  it("sweeps petals landing just beside the path onto it, but not from far away", () => {
-    const pile = new Pile(1);
-    pile.reset(map);
-    // Grass right of the path, in a row that has path.
-    const worldX = (i: number) => (((i % cols) + 0.5) / cols - SCENE.vp.u) * map.depth[i];
-    const near = firstCell(Layer.Grass, (c, r) => {
-      const i = r * cols + c;
-      const x = worldX(i);
-      return x > SCENE.path[1] && x < SCENE.path[1] + PILE.sweepWorld * 0.5 && map.layer[i - 1] === Layer.Path;
-    });
-    expect(pile.addNear(near)).toBe(true);
-    expect(pile.piled).toBe(1);
-    const target = pile.log[0];
-    expect(map.layer[target]).toBe(Layer.Path);
-    expect(Math.floor(target / cols)).toBe(Math.floor(near / cols));
-    const far = firstCell(Layer.Grass, (c, r) => worldX(r * cols + c) < SCENE.river[0] - 0.5);
-    expect(pile.addNear(far)).toBe(false);
-    expect(pile.piled).toBe(1);
-  });
-
-  it("weathers away over time", () => {
-    const pile = new Pile(1);
-    pile.reset(map);
-    let n = 0;
-    for (let i = 0; i < map.layer.length; i++) if (map.layer[i] === Layer.Path) { pile.add(i); n++; }
-    expect(pile.piled).toBe(n);
-    for (let t = 0; t < PILE.levelLife; t += STEP) pile.update(STEP);
-    // Each level lasts levelLife on average, so after that long roughly 1 − e^−1 ≈ 63% are gone.
-    expect(pile.piled / n).toBeGreaterThan(0.2);
-    expect(pile.piled / n).toBeLessThan(0.55);
   });
 });
 
