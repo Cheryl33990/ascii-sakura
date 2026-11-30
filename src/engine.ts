@@ -10,12 +10,18 @@ import { Pile } from "./pile";
 import { buildScene, layerCounts, type SceneMap } from "./scene";
 import { Ripples } from "./water";
 import { WindField } from "./wind";
+import { DAY, lightFor, type Theme } from "./theme";
+import { BLUEPRINT_LENGTH, BLUEPRINT_STEPS, STEP_GROUND, STEP_WIND, blueprintStage, type BlueprintState } from "./blueprint";
+import type { LightConfig } from "./light";
 
 export interface EngineOptions {
   grid?: Partial<GridSpec>;
   view?: View;
   seed?: number;
   debug?: boolean;
+  theme?: Theme;
+  /** Stage 7: start as a line drawing and colour the scene in layer by layer. */
+  blueprint?: boolean;
 }
 
 const STEP = 1 / 60; // simulation step in seconds
@@ -49,6 +55,16 @@ export class SakuraEngine {
   private fpsTimer = 0;
   private bakeMs = 0;
   private readonly debug: boolean;
+  private readonly lightCfg: LightConfig;
+  // Blueprint reveal clock (simulation time) and its derived state; Space replays.
+  private readonly blueprint: boolean;
+  private bpTime = 0;
+  private bpEpoch = 0;
+  private bpReplay = false;
+  private readonly bp: BlueprintState = { step: -1, progress: 0 };
+  private readonly onKey = (e: KeyboardEvent) => {
+    if (this.blueprint && e.code === "Space") { this.bpReplay = true; e.preventDefault(); }
+  };
   private readonly onResize = () => this.resize();
   private readonly onDown = (e: PointerEvent) => {
     this.dragging = true;
@@ -80,7 +96,11 @@ export class SakuraEngine {
 
   constructor(private canvas: HTMLCanvasElement, opts: EngineOptions = {}) {
     this.grid = new Grid({ ...DEFAULT_GRID, ...opts.grid });
-    this.renderer = new Renderer(canvas, this.grid, opts.view ?? "scene");
+    const theme = opts.theme ?? DAY;
+    this.lightCfg = lightFor(theme);
+    const view = opts.view ?? "scene";
+    this.blueprint = (opts.blueprint ?? false) && view === "scene";
+    this.renderer = new Renderer(canvas, this.grid, view, theme, this.blueprint);
     this.seed = opts.seed ?? 1;
     this.debug = opts.debug ?? false;
     this.petals = new Petals(this.seed);
@@ -88,6 +108,7 @@ export class SakuraEngine {
     this.ground = { ripples: new Ripples(), pile: new Pile(this.seed) };
     this.resize();
     window.addEventListener("resize", this.onResize);
+    window.addEventListener("keydown", this.onKey);
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", this.onDown);
     canvas.addEventListener("pointermove", this.onMove);
@@ -115,6 +136,7 @@ export class SakuraEngine {
   stop(): void {
     cancelAnimationFrame(this.raf);
     window.removeEventListener("resize", this.onResize);
+    window.removeEventListener("keydown", this.onKey);
     this.canvas.removeEventListener("pointerdown", this.onDown);
     this.canvas.removeEventListener("pointermove", this.onMove);
     this.canvas.removeEventListener("pointerup", this.onUp);
@@ -128,20 +150,41 @@ export class SakuraEngine {
     this.renderer.resize(w, h);
     const t0 = performance.now();
     this.scene = buildScene(this.grid.cols, this.grid.rows, this.seed);
-    this.lighting = buildLighting(this.scene, this.seed);
+    this.lighting = buildLighting(this.scene, this.seed, this.lightCfg);
     // Backdrop the swaying canopy uncovers: the same scene without canopy.
     const behind = buildScene(this.grid.cols, this.grid.rows, this.seed, { canopy: false });
-    this.renderer.bakeScene(this.scene, this.lighting, { map: behind, lm: buildLighting(behind, this.seed) });
+    this.renderer.bakeScene(this.scene, this.lighting, { map: behind, lm: buildLighting(behind, this.seed, this.lightCfg) });
     this.bakeMs = performance.now() - t0;
     this.petals.reset(this.scene, this.lighting.light);
     this.wind.reset(this.grid.cols, this.grid.rows);
     this.ground.ripples.clear();
     this.ground.pile.reset(this.scene);
     this.dragN = 0;
+    this.bpTime = 0;
+    this.bpEpoch++;
+    blueprintStage(0, this.bp);
   }
 
   private update(dt: number): void {
     this.time += dt;
+    let wind = true, ground = true;
+    if (this.blueprint) {
+      if (this.bpReplay) {
+        this.bpReplay = false;
+        this.bpTime = 0;
+        this.bpEpoch++;
+        this.petals.reset(this.scene, this.lighting.light);
+        this.wind.reset(this.grid.cols, this.grid.rows);
+        this.ground.ripples.clear();
+        this.ground.pile.reset(this.scene);
+      }
+      this.bpTime = Math.min(this.bpTime + dt, BLUEPRINT_LENGTH + 1);
+      blueprintStage(this.bpTime, this.bp);
+      // Air and petals stay still until their step; landing effects until theirs.
+      wind = this.bp.step >= STEP_WIND;
+      ground = this.bp.step >= STEP_GROUND;
+      if (!wind) { this.dragN = 0; return; }
+    }
     // Apply queued drags: blow air there and shake petals loose from the crown.
     for (let k = 0; k < this.dragN; k++) {
       const q = k * 5;
@@ -151,17 +194,27 @@ export class SakuraEngine {
     }
     this.dragN = 0;
     this.wind.update(dt);
-    this.ground.ripples.update(dt);
-    this.ground.pile.update(dt);
-    this.petals.update(dt, this.wind, this.ground);
+    if (ground) {
+      this.ground.ripples.update(dt);
+      this.ground.pile.update(dt);
+    }
+    this.petals.update(dt, this.wind, ground ? this.ground : undefined);
   }
 
   private render(): void {
     // Back to front: backdrop, things on the ground/water, the swaying canopy, petals in the air.
-    this.renderer.drawBackdrop();
-    this.renderer.drawGround(this.petals, this.ground.ripples, this.ground.pile, this.scene, this.lighting);
-    this.renderer.drawCanopy(this.wind.sway);
-    this.renderer.drawPetals(this.petals, this.scene);
+    const bp = this.blueprint ? this.bp.step : BLUEPRINT_STEPS.length;
+    if (bp < STEP_WIND) {
+      this.renderer.drawReveal(this.bp, this.bpEpoch);
+    } else {
+      this.renderer.drawBackdrop();
+      if (bp >= STEP_GROUND) {
+        this.renderer.drawGround(this.petals, this.ground.ripples, this.ground.pile, this.scene, this.lighting);
+      }
+      this.renderer.drawCanopy(this.wind.sway);
+      this.renderer.drawPetals(this.petals, this.scene);
+    }
+    if (this.blueprint) this.renderer.drawBlueprintLabel(this.bp);
     if (this.debug) {
       const counts = layerCounts(this.scene);
       this.renderer.drawDebug([

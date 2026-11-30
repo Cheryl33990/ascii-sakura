@@ -13,12 +13,11 @@ import { PETALS, PETAL_LAYERS, layerForDepth, occludes, type Petals } from "./pe
 import { PILE, type Pile } from "./pile";
 import { Layer, SCENE, type SceneMap } from "./scene";
 import { WATER, type Ripples } from "./water";
+import { DAY, css, type RGB, type Theme } from "./theme";
+import { BLUEPRINT, BLUEPRINT_STEPS, Look, type BlueprintState } from "./blueprint";
 
-export type RGB = [number, number, number];
+export type { RGB } from "./theme";
 export type View = "scene" | "layers" | "light";
-
-const BG = "#0b0a10";
-const HAZE: RGB = [196, 210, 228];
 
 /** Flat colours for the ?view=layers debug view. */
 const LAYER_DEBUG: RGB[] = [
@@ -26,34 +25,12 @@ const LAYER_DEBUG: RGB[] = [
   [60, 110, 220], [160, 160, 160], [240, 220, 200],
 ];
 
-// Canopy: a three-stop ramp that stays rose-pink in the shade instead of going grey.
-const CANOPY_SHADOW: RGB = [150, 70, 118];
-const CANOPY_MID: RGB = [214, 112, 158];
-const CANOPY_LIT: RGB = [255, 228, 238];
-// Petal path: sunlit petals vs petals in dappled shade (dusty mauve).
-const PATH_DIM: RGB = [200, 150, 175];
-const PATH_BRIGHT: RGB = [255, 232, 240];
-const PATH_SHADOW: RGB = [150, 95, 125];
 const PATH_SHADOW_MIX = 0.8;
 const PATH_SHADOW_THIN = 0.35; // extra sparseness in full shade
-// Sky gradient (zenith → horizon), shared by the sky and its reflection.
-const SKY_ZENITH: RGB = [96, 150, 215];
-const SKY_HORIZON: RGB = [180, 210, 238];
-const TRUNK: RGB = [120, 92, 90];
-// Water: base colour ramp, and how much of the mirror image shows (near → far).
-const WATER_DEEP: RGB = [58, 112, 180];
-const WATER_LIGHT: RGB = [156, 208, 246];
 const REFL_DIM = 0.92; // reflections are a little darker than the source
 const FRESNEL_NEAR = 0.62;
 const FRESNEL_FAR = 0.95;
 
-// Falling petals: per layer, a few tones. Near petals are near-white so they read against the
-// pink canopy; far ones are pale and drift toward the haze.
-const PETAL_TONES: readonly RGB[][] = [
-  [[255, 244, 248], [255, 220, 232], [255, 204, 222]],
-  [[248, 214, 228], [240, 196, 216], [250, 228, 236]],
-  [[222, 206, 222], [212, 198, 216], [230, 218, 230]],
-];
 /** Tumble glyphs per layer: heavy glyphs read as big petals, dots as distant ones. */
 const PETAL_GLYPHS: readonly string[][] = [
   ["*", "%", "@", "o"],
@@ -63,16 +40,19 @@ const PETAL_GLYPHS: readonly string[][] = [
 const PETAL_BUCKETS = PETAL_LAYERS * PETALS.tones;
 
 // Stage 6: rafts (floating petals) look a little wet and darker than airborne ones.
-const FLOAT_TONES: readonly RGB[] = [[236, 176, 200], [214, 172, 198], [192, 176, 204]]; // near, mid, far
 const FLOAT_GLYPHS: readonly string[][] = [["o", "*"], ["+", ","], ["."]];
-// Ripple rings: water highlights, brightest when fresh.
-const RIPPLE_TONES: readonly RGB[] = [[120, 170, 220], [160, 205, 240], [210, 235, 255]];
-const RIPPLE_LEVELS = RIPPLE_TONES.length;
+const RIPPLE_LEVELS = 3; // ripple ring brightness levels (theme.ripple has one tone each)
 const RIPPLE_CAP = 4096; // ring cells per level per frame
 // Path pile: one glyph per level; colour follows the baked path light (dappled shade).
 const PILE_GLYPHS = ["", ".", "o", "@"];
-const PILE_LIT: RGB = [255, 214, 228];
-const PILE_SHADE: RGB = [170, 110, 140];
+// Blueprint mode: sunlight level used for the "flat" look before the light step.
+const FLAT_LIGHT = 0.65;
+const COLOR_Q = 10; // colour quantisation step for baked caches
+const NO_GLYPH = 0xffff;
+const BLUEPRINT_HATCH: Partial<Record<number, string>> = {
+  [Layer.Canopy]: "*", [Layer.Trunk]: "|", [Layer.Grass]: ",", [Layer.Water]: "~",
+  [Layer.Stone]: "_", [Layer.Path]: ".",
+};
 
 /** Glyph ramp from sparse to dense, shared by canopy and path. */
 export const RAMP = [" ", ".", ":", "-", "=", "+", "*", "%", "#", "@"] as const;
@@ -87,17 +67,21 @@ const mix = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1],
 const scale = (a: RGB, k: number): RGB => [a[0] * k, a[1] * k, a[2] * k];
 
 /** Canopy colour for a light level 0..1 (and cluster density); always pink. */
-export function canopyColor(light: number, density: number): RGB {
+export function canopyColor(light: number, density: number, theme: Theme = DAY): RGB {
+  const [shadow, mid, lit] = theme.canopy;
   const t = clamp(light * 0.8 + density * 0.2, 0, 1);
-  return t < 0.5 ? mix(CANOPY_SHADOW, CANOPY_MID, t * 2) : mix(CANOPY_MID, CANOPY_LIT, (t - 0.5) * 2);
+  return t < 0.5 ? mix(shadow, mid, t * 2) : mix(mid, lit, (t - 0.5) * 2);
 }
 
-const skyColor = (zenith: number): RGB => mix(SKY_ZENITH, SKY_HORIZON, 1 - zenith);
-
 /** Decide glyph + colour for one cell. Returns null for an empty cell. */
-export function shadeCell(map: SceneMap, lm: LightMap, i: number, c: number, r: number): { ch: string; rgb: RGB } | null {
+export function shadeCell(
+  map: SceneMap, lm: LightMap, i: number, c: number, r: number, theme: Theme = DAY,
+): { ch: string; rgb: RGB } | null {
   const L = map.layer[i];
   const lt = lm.light[i];
+  // Glyph density follows light on a dark ground, shade (ink) on paper.
+  const gl = theme.ink ? 1 - lt : lt;
+  const T = theme;
   const val = map.value[i];
   const z = map.depth[i];
   const rnd = hash3(c, r, 99);
@@ -107,49 +91,50 @@ export function shadeCell(map: SceneMap, lm: LightMap, i: number, c: number, r: 
   switch (L) {
     case Layer.Sky: {
       // Daylight sky: a soft dither of light-blue strokes, brighter toward the horizon.
-      if (rnd > 0.45 + 0.25 * (1 - val)) return null;
-      ch = pick(["·", "-", "~", "."], hash3(c, r, 5));
-      rgb = skyColor(val);
+      if (rnd > T.sky.density * (0.45 + 0.25 * (1 - val))) return null;
+      ch = pick(T.sky.glyphs, hash3(c, r, 5));
+      rgb = mix(T.sky.zenith, T.sky.horizon, 1 - val);
       return { ch, rgb };
     }
     case Layer.Canopy: {
       // Petal clusters: sunlit, dense faces get heavy glyphs; shaded undersides go airy.
-      ch = glyphFor(0.08 + val * 0.45 + lt * 0.45 + (rnd - 0.5) * 0.12);
-      rgb = canopyColor(lt, val);
+      ch = glyphFor(0.08 + val * 0.45 + gl * 0.45 + (rnd - 0.5) * 0.12);
+      rgb = canopyColor(lt, val, T);
       break;
     }
     case Layer.Trunk: {
       ch = rnd < 0.7 ? "|" : rnd < 0.85 ? "(" : ")";
-      rgb = TRUNK;
+      rgb = T.trunk;
       break;
     }
     case Layer.Grass: {
       // A few fallen petals already sprinkled on the bank.
-      if (rnd < 0.08) { ch = "."; rgb = [255, 196, 214]; break; }
+      if (rnd < 0.08) { ch = "."; rgb = T.grass.petal; break; }
       ch = pick([",", "'", ";", "\"", "`"], hash3(c, r, 7));
-      rgb = mix([52, 130, 64], [136, 204, 104], val);
+      rgb = mix(T.grass.lo, T.grass.hi, val);
       break;
     }
     case Layer.Water: {
       if (val < 0.35 && rnd < 0.5) return null; // dark gaps read as depth
       ch = val > 0.62 ? "≈" : rnd < 0.6 ? "~" : "-";
-      const base = mix(WATER_DEEP, WATER_LIGHT, smoothstep(0.3, 0.8, val));
-      let refl = mix(skyColor(lm.reflSky[i]), canopyColor(lm.reflLight[i], 0.6), lm.reflCanopy[i]);
-      refl = scale(mix(refl, TRUNK, lm.reflTrunk[i]), REFL_DIM);
+      const base = mix(T.water.deep, T.water.light, smoothstep(0.3, 0.8, val));
+      const sky = mix(T.water.sky[0], T.water.sky[1], 1 - lm.reflSky[i]);
+      let refl = mix(sky, canopyColor(lm.reflLight[i], 0.6, T), lm.reflCanopy[i]);
+      refl = scale(mix(refl, T.trunk, lm.reflTrunk[i]), REFL_DIM);
       rgb = mix(base, refl, lerp(FRESNEL_NEAR, FRESNEL_FAR, smoothstep(1, 12, z)));
       break;
     }
     case Layer.Stone: {
       ch = rnd < 0.6 ? "_" : "=";
-      rgb = [150, 142, 140];
+      rgb = T.stone;
       break;
     }
     case Layer.Path: {
       // Dappled shade: petals there are darker and sparser.
       const shade = 1 - lt;
-      if (val < 0.08 + shade * PATH_SHADOW_THIN) return null;
-      ch = pick([".", ",", ":", "·", "o", "*"], (val * 0.7 + rnd * 0.3) * (0.5 + 0.5 * lt));
-      rgb = mix(mix(PATH_DIM, PATH_BRIGHT, val), PATH_SHADOW, shade * PATH_SHADOW_MIX);
+      if (val < 0.08 + (1 - gl) * PATH_SHADOW_THIN) return null;
+      ch = pick([".", ",", ":", "·", "o", "*"], (val * 0.7 + rnd * 0.3) * (0.5 + 0.5 * gl));
+      rgb = mix(mix(T.path.dim, T.path.bright, val), T.path.shadow, shade * PATH_SHADOW_MIX);
       break;
     }
     default:
@@ -157,8 +142,8 @@ export function shadeCell(map: SceneMap, lm: LightMap, i: number, c: number, r: 
   }
 
   // Aerial perspective: distant things fade toward the haze colour.
-  const haze = smoothstep(3, 18, z) * 0.75;
-  return { ch, rgb: mix(rgb, HAZE, haze) };
+  const haze = smoothstep(3, 18, z) * T.hazeMax;
+  return { ch, rgb: mix(rgb, T.haze, haze) };
 }
 
 /** ?view=light: grey = sunlight (canopy, path); water shows reflected canopy (pink) vs sky (blue). */
@@ -183,18 +168,38 @@ export class Renderer {
   // Per-frame petal buckets, allocated once: bucket b holds petal ids in [b*max, b*max + n).
   private petalIds = new Int32Array(PETAL_BUCKETS * PETALS.max);
   private petalN = new Int32Array(PETAL_BUCKETS);
-  private petalColor = PETAL_TONES.flat().map((c) => `rgb(${c.map(Math.round).join(",")})`);
   /** Stage 6: pile glyphs, updated incrementally from the Pile change log. */
   private pileCache: HTMLCanvasElement = document.createElement("canvas");
   private pileRead = 0; // renderer-side read position in pile.log (never written back)
   private pileEpoch = -1;
   private rippleCells = new Int32Array(RIPPLE_LEVELS * RIPPLE_CAP * 2); // per level: c, r pairs
   private rippleN = new Int32Array(RIPPLE_LEVELS);
-  private rippleColor = RIPPLE_TONES.map((c) => `rgb(${c.join(",")})`);
-  private floatColor = FLOAT_TONES.map((c) => `rgb(${c.join(",")})`);
   private box = new Int32Array(4);
+  // Blueprint reveal (stage 7): per-cell glyph / colour for each Look, and the reveal order.
+  private revealCache: HTMLCanvasElement | null = null;
+  private looks: { glyph: Uint16Array; color: Uint16Array }[] = [];
+  private glyphTable: string[] = [];
+  private colorTable: string[] = [];
+  private revOrder = new Int32Array(0); // cell per reveal entry
+  private revLook = new Uint8Array(0); // Look per reveal entry
+  private revStart = new Int32Array(0); // entry offset per step (+ total at the end)
+  private revDone = 0; // renderer-side cursor (entries already drawn)
+  private revEpoch = -1;
 
-  constructor(private canvas: HTMLCanvasElement, private grid: Grid, private view: View = "scene") {
+  private readonly bg: string;
+  private readonly petalColor: string[];
+  private readonly rippleColor: string[];
+  private readonly floatColor: string[];
+
+  constructor(
+    private canvas: HTMLCanvasElement, private grid: Grid, private view: View = "scene",
+    readonly theme: Theme = DAY, blueprint = false,
+  ) {
+    if (blueprint && view === "scene") this.revealCache = document.createElement("canvas");
+    this.bg = css(theme.bg);
+    this.petalColor = theme.petals.flat().map(css);
+    this.rippleColor = theme.ripple.map(css);
+    this.floatColor = theme.float.map(css);
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("2D canvas not supported");
     this.ctx = ctx;
@@ -204,7 +209,10 @@ export class Renderer {
   resize(widthPx: number, heightPx: number): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.pileEpoch = -1; // the pile cache is redrawn at the new size
-    for (const cv of [this.canvas, this.cache, this.canopyCache, this.pileCache]) {
+    this.revEpoch = -1;
+    const caches = [this.canvas, this.cache, this.canopyCache, this.pileCache];
+    if (this.revealCache) caches.push(this.revealCache);
+    for (const cv of caches) {
       cv.width = Math.round(widthPx * this.dpr);
       cv.height = Math.round(heightPx * this.dpr);
     }
@@ -223,10 +231,153 @@ export class Renderer {
     this.rasterize(this.cache, true, bg.map, (i, c, r) => {
       if (this.view === "layers") return { ch: "█", rgb: LAYER_DEBUG[bg.map.layer[i]] };
       if (this.view === "light") return lightDebugCell(bg.map, bg.lm, i);
-      return shadeCell(bg.map, bg.lm, i, c, r);
+      return shadeCell(bg.map, bg.lm, i, c, r, this.theme);
     });
     this.rasterize(this.canopyCache, false, map, (i, c, r) =>
-      this.split && map.layer[i] === Layer.Canopy ? shadeCell(map, lm, i, c, r) : null);
+      this.split && map.layer[i] === Layer.Canopy ? shadeCell(map, lm, i, c, r, this.theme) : null);
+    if (this.revealCache) this.bakeReveal(map, lm);
+  }
+
+  /** Blueprint mode: precompute every cell's glyph + colour in each Look and the order the
+   *  steps recolour them (far → near), so the reveal only draws a few cells per frame. */
+  private bakeReveal(map: SceneMap, lm: LightMap): void {
+    const { cols, rows } = map;
+    const n = cols * rows;
+    // "Flat": evenly lit, no reflections yet (the river shows only its own colour and the sky).
+    const flat: LightMap = {
+      light: new Float32Array(n).fill(FLAT_LIGHT),
+      reflCanopy: new Float32Array(n), reflTrunk: new Float32Array(n),
+      reflLight: new Float32Array(n), reflSky: lm.reflSky,
+    };
+    const glyphIdx = new Map<string, number>(), colorIdx = new Map<string, number>();
+    const glyphs: string[] = [], colors: string[] = [];
+    const glyphOf = (ch: string): number => {
+      let g = glyphIdx.get(ch);
+      if (g === undefined) { g = glyphs.length; glyphs.push(ch); glyphIdx.set(ch, g); }
+      return g;
+    };
+    const colorOf = (rgb: RGB): number => {
+      const key = `rgb(${rgb.map((x) => Math.round(x / COLOR_Q) * COLOR_Q).join(",")})`;
+      let k = colorIdx.get(key);
+      if (k === undefined) { k = colors.length; colors.push(key); colorIdx.set(key, k); }
+      return k;
+    };
+    const mk = () => ({ glyph: new Uint16Array(n).fill(NO_GLYPH), color: new Uint16Array(n) });
+    const bp = mk(), fl = mk(), li = mk();
+    const [gc, gr] = BLUEPRINT.gridCell;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c, L = map.layer[i];
+      // Blueprint: outlines where the layer changes, sparse hatching inside, a faint grid.
+      const dv = (r > 0 && map.layer[i - cols] !== L) || (r < rows - 1 && map.layer[i + cols] !== L);
+      const dh = (c > 0 && map.layer[i - 1] !== L) || (c < cols - 1 && map.layer[i + 1] !== L);
+      if (dv || dh) {
+        bp.glyph[i] = glyphOf(dv && dh ? "+" : dv ? "-" : "|");
+        bp.color[i] = colorOf(BLUEPRINT.outline);
+      } else if (L !== Layer.Sky && hash3(c, r, 41) < BLUEPRINT.fillChance) {
+        bp.glyph[i] = glyphOf(BLUEPRINT_HATCH[L] ?? ".");
+        bp.color[i] = colorOf(BLUEPRINT.fill);
+      } else if (c % gc === 0 && r % gr === 0) {
+        bp.glyph[i] = glyphOf("+");
+        bp.color[i] = colorOf(BLUEPRINT.grid);
+      }
+      const f = shadeCell(map, flat, i, c, r, this.theme);
+      if (f) { fl.glyph[i] = glyphOf(f.ch); fl.color[i] = colorOf(f.rgb); }
+      const l = shadeCell(map, lm, i, c, r, this.theme);
+      if (l) { li.glyph[i] = glyphOf(l.ch); li.color[i] = colorOf(l.rgb); }
+    }
+    this.looks = [];
+    this.looks[Look.Blueprint] = bp;
+    this.looks[Look.Flat] = fl;
+    this.looks[Look.Lit] = li;
+    this.glyphTable = glyphs;
+    this.colorTable = colors;
+
+    // Reveal order: per step, its layers' cells from far to near.
+    const order: number[] = [], looks: number[] = [];
+    this.revStart = new Int32Array(BLUEPRINT_STEPS.length + 1);
+    const d = (i: number) => (Number.isFinite(map.depth[i]) ? map.depth[i] : 1e9);
+    BLUEPRINT_STEPS.forEach((st, s) => {
+      this.revStart[s] = order.length;
+      const cells: number[] = [];
+      for (let i = 0; i < n; i++) if (st.layers.includes(map.layer[i])) cells.push(i);
+      cells.sort((a, b) => d(b) - d(a) || a - b);
+      for (const i of cells) { order.push(i); looks.push(st.look); }
+    });
+    this.revStart[BLUEPRINT_STEPS.length] = order.length;
+    this.revOrder = Int32Array.from(order);
+    this.revLook = Uint8Array.from(looks);
+    this.revEpoch = -1;
+  }
+
+  /** Blueprint mode before the wind step: the whole static scene from the reveal cache,
+   *  brought up to `state` by drawing only the cells revealed since the last frame.
+   *  `epoch` changes on a replay. Reads the state, never writes it. */
+  drawReveal(state: BlueprintState, epoch: number): void {
+    const cv = this.revealCache;
+    if (!cv) return;
+    const cx = cv.getContext("2d")!;
+    const { cellW, cellH, cols } = this.grid;
+    if (this.revEpoch !== epoch) {
+      cx.setTransform(1, 0, 0, 1, 0, 0);
+      cx.fillStyle = css(BLUEPRINT.bg);
+      cx.fillRect(0, 0, cv.width, cv.height);
+      this.prepare(cx);
+      const bp = this.looks[Look.Blueprint];
+      for (let k = 0; k < this.colorTable.length; k++) {
+        cx.fillStyle = this.colorTable[k];
+        for (let i = 0; i < bp.glyph.length; i++) {
+          if (bp.glyph[i] === NO_GLYPH || bp.color[i] !== k) continue;
+          const [px, py] = this.grid.toPx(i % cols, Math.floor(i / cols));
+          cx.fillText(this.glyphTable[bp.glyph[i]], px, py);
+        }
+      }
+      this.revEpoch = epoch;
+      this.revDone = 0;
+    }
+    const steps = BLUEPRINT_STEPS.length;
+    let target = this.revStart[steps];
+    if (state.step < 0) target = 0;
+    else if (state.step < steps) {
+      const a = this.revStart[state.step], b = this.revStart[state.step + 1];
+      target = a + Math.floor(state.progress * (b - a));
+    }
+    if (target > this.revDone) {
+      this.prepare(cx);
+      for (; this.revDone < target; this.revDone++) {
+        const i = this.revOrder[this.revDone];
+        const look = this.looks[this.revLook[this.revDone]];
+        const [px, py] = this.grid.toPx(i % cols, Math.floor(i / cols));
+        cx.fillStyle = this.bg;
+        cx.fillRect(px, py, cellW, cellH);
+        if (look.glyph[i] === NO_GLYPH) continue;
+        cx.fillStyle = this.colorTable[look.color[i]];
+        cx.fillText(this.glyphTable[look.glyph[i]], px, py);
+      }
+    }
+    const { ctx, dpr } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(cv, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** Blueprint caption, bottom left: step number, name and a sweep bar. */
+  drawBlueprintLabel(state: BlueprintState): void {
+    const steps = BLUEPRINT_STEPS;
+    if (state.step >= steps.length) return;
+    const { ctx } = this;
+    const st = steps[state.step];
+    const text = state.step < 0
+      ? "BLUEPRINT"
+      : `${String(state.step + 1).padStart(2, "0")}/${steps.length}  ${st.zh}  ${st.en}`;
+    const x = 16, y = this.canvas.clientHeight - 44;
+    ctx.font = `bold ${Math.round(this.grid.spec.fontSize * 1.6)}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+    const w = Math.max(ctx.measureText(text).width, 160) + 24;
+    ctx.fillStyle = "rgba(10,26,52,0.82)";
+    ctx.fillRect(x - 8, y - 8, w, 38);
+    ctx.fillStyle = css(BLUEPRINT.label);
+    ctx.fillText(text, x, y);
+    ctx.fillRect(x, y + 24, (w - 24) * (state.step < 0 ? 0 : state.progress), 2);
+    ctx.font = this.font;
   }
 
   /** Draw every cell `cellAt` returns into a cache, bucketed by quantised colour. */
@@ -239,7 +390,7 @@ export class Renderer {
     cx.clearRect(0, 0, target.width, target.height);
     cx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (opaque) {
-      cx.fillStyle = BG;
+      cx.fillStyle = this.bg;
       cx.fillRect(0, 0, target.width, target.height);
     }
     cx.font = this.font;
@@ -349,9 +500,9 @@ export class Renderer {
     const [px, py] = this.grid.toPx(cell % map.cols, Math.floor(cell / map.cols));
     const lvl = pile.level[cell];
     if (lvl === 0) { cx.clearRect(px, py, cellW, cellH); return; }
-    cx.fillStyle = BG;
+    cx.fillStyle = this.bg;
     cx.fillRect(px, py, cellW, cellH);
-    const rgb = mix(PILE_SHADE, PILE_LIT, lm.light[cell]);
+    const rgb = mix(this.theme.pile.shade, this.theme.pile.lit, lm.light[cell]);
     cx.fillStyle = `rgb(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])})`;
     cx.fillText(PILE_GLYPHS[lvl], px, py);
   }
@@ -381,7 +532,7 @@ export class Renderer {
     const { cellW, cellH } = this.grid;
     for (let lvl = 0; lvl < RIPPLE_LEVELS; lvl++) {
       if (rippleN[lvl] === 0) continue;
-      ctx.fillStyle = BG;
+      ctx.fillStyle = this.bg;
       for (let k = 0; k < rippleN[lvl]; k++) {
         const o = (lvl * RIPPLE_CAP + k) * 2;
         const [px, py] = this.grid.toPx(rippleCells[o], rippleCells[o + 1]);
@@ -404,7 +555,7 @@ export class Renderer {
     const { cellW, cellH } = this.grid;
     for (let L = 0; L < PETAL_LAYERS; L++) {
       for (let pass = 0; pass < 2; pass++) {
-        ctx.fillStyle = pass === 0 ? BG : this.floatColor[L];
+        ctx.fillStyle = pass === 0 ? this.bg : this.floatColor[L];
         for (let p = 0; p < PETALS.max; p++) {
           if (!petals.floating[p] || layerForDepth(petals.z[p]) !== L) continue;
           const c = Math.floor(petals.x[p]), r = Math.floor(petals.y[p]);
@@ -436,7 +587,7 @@ export class Renderer {
     }
     // Clear the scene glyph under each petal so the two characters don't overprint.
     const { cellW, cellH } = this.grid;
-    ctx.fillStyle = BG;
+    ctx.fillStyle = this.bg;
     for (let b = 0; b < PETAL_BUCKETS; b++) {
       for (let k = 0; k < petalN[b]; k++) {
         const p = petalIds[b * max + k];
