@@ -1,6 +1,6 @@
 # 開發紀錄
 
-ascii-sakura 的逐階段開發筆記：每一階段做了什麼、遇到什麼問題、怎麼修正。專案介紹請看 [README](../README.md)。
+ascii-sakura 的逐階段開發筆記：每一階段做了什麼、遇到什麼問題、怎麼修正。專案介紹請看 [README（繁體中文）](../README.zh-TW.md)／[English](../README.md)。
 
 ## 開發階段
 

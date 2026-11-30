@@ -2,6 +2,7 @@ import { SakuraEngine } from "./engine";
 import type { View } from "./renderer";
 import { BLUEPRINT_ROUTE, nextTheme, parseRoute, themePath, type Route } from "./routes";
 import { THEMES, css, type ThemeName } from "./theme";
+import { STRINGS, pickLang } from "./i18n";
 
 const base = import.meta.env.BASE_URL;
 const params = new URLSearchParams(location.search);
@@ -22,6 +23,18 @@ const engine = new SakuraEngine(canvas, {
   debug: params.has("debug"),
   blueprint: route.blueprint,
 });
+
+/** Nav text in the browser's language (?lang= overrides). */
+function localizeChrome(): void {
+  const t = STRINGS[pickLang(location.search, navigator.languages ?? [navigator.language])];
+  document.documentElement.lang = t.htmlLang;
+  nav.setAttribute("aria-label", t.navLabel);
+  for (const a of nav.querySelectorAll<HTMLAnchorElement>("a")) {
+    a.textContent = a.hasAttribute("data-blueprint") ? t.blueprint : t.themes[a.dataset.theme as ThemeName];
+  }
+  nav.querySelector(".keys")!.textContent = t.keysHint;
+  nav.querySelector(".touch")!.textContent = t.touchHint;
+}
 
 /** Page colours and the nav's current-page mark follow the theme. */
 function paintChrome(blueprint: boolean): void {
@@ -102,5 +115,6 @@ function syncInsets(): void {
 window.addEventListener("resize", syncInsets);
 
 syncInsets();
+localizeChrome();
 paintChrome(route.blueprint);
 engine.start();

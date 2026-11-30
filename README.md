@@ -1,69 +1,73 @@
 # ascii-sakura
 
-櫻花林河道的櫻吹雪，全部用 ASCII 字元畫在 Canvas 上。花瓣從樹冠飄落、被陣風捲起、落進河裡隨水漂走，也會在小路上慢慢堆積。
+**English** | [繁體中文](README.zh-TW.md)
 
-![夜櫻](docs/media/night.gif)
+A cherry-blossom canal in full *sakura fubuki*, drawn entirely in ASCII characters on a canvas. Petals drift down from the trees, get swept up by gusts, float away on the river, and slowly pile up along the path.
 
-- **會動的場景**：花瓣分近、中、遠三層景深；陣風一來就是一場櫻吹雪，樹冠跟著擺動。
-- **可以互動**：在畫面上拖曳就是吹風，被吹到的樹冠會落下一陣花瓣。
-- **三種主題**：白天、夜櫻點燈、紙上墨色，按 `T` 即時切換。
-- **藍圖模式**：從線稿開始，一層一層把場景上色完成。
-- **手機也能看**：直立、橫向、平板和超寬螢幕都會依比例取景。
-- **零依賴**：TypeScript ＋ Canvas 2D，執行時不需要任何套件。
+![Yozakura — night cherry blossoms](docs/media/night.gif)
 
-## 主題
+- **A living scene** — petals fall in three depth layers (near, mid, far); each gust brings a blizzard of blossoms and sets the canopy swaying.
+- **Interactive** — drag across the scene to blow wind; the trees you hit shed a flurry of petals.
+- **Three themes** — sunny day, lantern-lit night (*yozakura*), and ink on paper. Press `T` to switch instantly.
+- **Blueprint mode** — watch the scene start as a line drawing and get colored in, layer by layer.
+- **Works on phones** — portrait, landscape, tablets and ultra-wide screens each get a properly proportioned view.
+- **English and Chinese** — the on-page links follow your browser's language.
+- **Zero dependencies** — TypeScript and Canvas 2D; nothing to install at runtime.
 
-| 白天 | 紙張 |
+## Themes
+
+| Day | Paper |
 |---|---|
-| ![白天](docs/media/day.gif) | ![紙張](docs/media/paper.gif) |
+| ![Day theme](docs/media/day.gif) | ![Paper theme](docs/media/paper.gif) |
 
-**藍圖逐層展示**：從藍圖線稿開始，依序畫上天空、水面、石岸、草地、小路、樹幹、樹冠，再加上光影、倒影，最後讓風與花瓣動起來。
+**Blueprint reveal** — from a blueprint line drawing, the scene is painted in step by step: sky, water, stone bank, grass, path, trunks, canopy, then light and reflections, and finally the wind and petals come to life.
 
-![藍圖逐層展示](docs/media/blueprint.gif)
+![Blueprint reveal](docs/media/blueprint.gif)
 
-## 操作
+## Controls
 
-| | 桌機 | 手機 |
+| | Desktop | Mobile |
 |---|---|---|
-| 吹風 | 滑鼠拖曳 | 手指拖曳 |
-| 切換主題 | `T`，或右上角連結 | 右上角連結 |
-| 藍圖展示 | `B`；播放中按空白鍵重播 | 右上角「藍圖」 |
+| Blow wind | Drag with the mouse | Drag with a finger |
+| Switch theme | `T`, or the links at the top right | Links at the top right |
+| Blueprint reveal | `B`; press Space to replay | Blueprint link at the top right |
 
-每個主題都有自己的網址：`/`（白天）、`/night`（夜櫻）、`/paper`（紙張）、`/blueprint`（藍圖）。
+Each theme has its own URL: `/` (day), `/night`, `/paper`, and `/blueprint`.
 
-## 快速開始
+## Quick start
 
 ```bash
 npm install
-npm run dev        # 開發伺服器
-npm run build      # 打包到 dist/，每個主題網址都會產生頁面
-npm test           # 單元測試
+npm run dev        # dev server
+npm run build      # build to dist/, with a page for every theme URL
+npm test           # unit tests
 ```
 
-開發用的網址參數：
+URL parameters for development:
 
-| 參數 | 用途 |
+| Parameter | Purpose |
 |---|---|
-| `?theme=day\|night\|paper` | 指定主題（可搭配 `/blueprint`） |
-| `?debug` | 顯示 FPS、網格尺寸、烘焙時間、花瓣數量等 |
-| `?view=layers` / `?view=light` | 圖層檢視 / 光照檢視 |
-| `?seed=N` | 換一組隨機種子 |
+| `?theme=day\|night\|paper` | Pick a theme (also works with `/blueprint`) |
+| `?debug` | Show FPS, grid size, bake time, petal counts and more |
+| `?view=layers` / `?view=light` | Layer view / lighting view |
+| `?lang=en\|zh` | Force the language of the on-page links (default: browser language) |
+| `?seed=N` | Use a different random seed |
 
-## 技術重點
+## How it works
 
-- **一格一字元**：所有東西都對齊字元網格，依亮度挑字元（`.:-=+*%#@`），同一個顏色的字元一次畫完。
-- **一點透視**：每一格反推回地面或樹冠上的世界座標，樹冠花團用世界座標的雜訊產生，越遠越小。
-- **烘焙光影**：樹冠受光、路面斑駁樹影、水面倒影都在換尺寸或換主題時算一次；每一幀只貼上背景，再畫會動的東西。
-- **固定步長模擬**：物理以 1/60 秒為一步，與畫面更新頻率分開；隨機數一律有種子，同一個種子每次結果都一樣。
-- **效能**：花瓣上限 600，用 typed array 存，每一幀不配置新陣列；1920×1080 維持 60fps。
-- **響應式取景**：依螢幕寬高比決定看到場景的哪一塊，不會因為螢幕比例不同而拉伸變形。
+- **One character per cell** — everything snaps to a character grid. Glyphs are picked by brightness (`.:-=+*%#@`), and all glyphs of one color are drawn in a single batch.
+- **One-point perspective** — each cell is traced back to a world position on the ground or in a tree crown. Blossom clusters come from noise in world space, so they shrink naturally with distance.
+- **Baked lighting** — sunlit crowns, dappled shade on the path and reflections on the water are computed once per resize or theme change. Each frame just blits that backdrop and draws what moves on top.
+- **Fixed-step simulation** — physics runs in 1/60 s steps, decoupled from the frame rate. All randomness is seeded, so the same seed always plays out the same way.
+- **Performance** — up to 600 petals in typed arrays, with no per-frame allocations; holds 60 fps at 1920×1080.
+- **Responsive framing** — the screen's aspect ratio decides which part of the scene is shown, so nothing gets stretched or squashed.
 
-模組分工與每一階段的開發過程寫在 [docs/DEVLOG.md](docs/DEVLOG.md)。
+The module breakdown and a stage-by-stage development log (in Traditional Chinese) are in [docs/DEVLOG.md](docs/DEVLOG.md).
 
-## 致謝
+## Acknowledgements
 
-- 靈感來自 [stackedlol/ascii-sharks](https://github.com/stackedlol/ascii-sharks)（MIT）；程式碼為自行實作。
-- 以 [Claude Code](https://claude.com/claude-code) 協作開發：設計方向、驗收與取捨由我決定，過程記錄在 [開發紀錄](docs/DEVLOG.md)。
+- Inspired by [stackedlol/ascii-sharks](https://github.com/stackedlol/ascii-sharks) (MIT); the code here is an independent implementation.
+- Built together with [Claude Code](https://claude.com/claude-code). The design direction, reviews and trade-offs are mine; the process is recorded in the [development log](docs/DEVLOG.md).
 
 ## License
 
