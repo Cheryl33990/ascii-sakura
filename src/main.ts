@@ -42,6 +42,7 @@ function localizeChrome(): void {
   }
   nav.querySelector(".keys")!.textContent = t.keysHint;
   nav.querySelector(".touch")!.textContent = t.touchHint;
+  nav.dataset.ready = ""; // reveal it now that it speaks the right language (see index.html)
 }
 
 /** Page colours and the nav's current-page mark follow the theme. */

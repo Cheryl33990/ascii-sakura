@@ -34,6 +34,7 @@
 | `src/main.ts` | 頁面外框：讀網址、右上角導覽連結（HTML，非粒子）、`T` / `B` 快捷鍵、同步網址與頁面配色 |
 | `vite.config.ts` | build 時把 index.html 複製到每個路由（`night/index.html`…），靜態主機也能直接開路由 |
 | `src/math.ts` | 純函式數學工具 |
+| `public/` | `favicon.svg`、`og.png`（1200×630 分享預覽圖）；`index.html` 的 Open Graph 標籤用部署網址的絕對路徑 |
 
 ## 效能目標
 - 1920×1080、字級 10px 下維持 60fps；靜態場景只在 resize 時重烘焙（目標 < 150ms）。
