@@ -26,7 +26,7 @@
 | `src/wind.ts` | 風場（粗網格，每 4×4 格一塊）：微風＋隨機陣風＋亂流＋滑鼠拖曳注入；導出樹冠逐列整數格擺動，參數集中在 `WIND` |
 | `src/water.ts` | 河面：花筏（世界座標漂流、往觀者流、雜訊聚團、上限 90）、落水漣漪（世界座標圓環，上限 48），參數集中在 `WATER` |
 | `src/pile.ts` | 路面堆積：每格 0..3 層、緩慢消散；落在小路旁草地/石岸的花瓣掃進小路；變更記錄環供 renderer 增量重畫，參數集中在 `PILE` |
-| `src/theme.ts` | 主題（`day` / `night` 夜櫻點燈 / `paper` 紙張墨色）：renderer 用到的**所有顏色**＋光照覆寫；`ink` 主題反轉亮度→字元密度。顏色只能寫在這裡 |
+| `src/theme.ts` | 主題（`day` / `night` 夜櫻點燈 / `paper` 紙張墨色）：renderer 用到的**所有顏色**＋光照覆寫；`ink` 主題反轉亮度→字元密度；不隨主題變的藍圖與除錯檢視顏色在 `BLUEPRINT_COLORS` / `DEBUG_COLORS`。顏色只能寫在這裡（`tests/colors.test.ts` 會掃描原始碼把關） |
 | `src/blueprint.ts` | 純函式：blueprint 逐層展示的步驟表與時間軸 `blueprintStage(t)`，參數集中在 `BLUEPRINT` |
 | `src/renderer.ts` | 靜態場景烘焙成離屏 canvas（背景＝無樹冠場景、樹冠另一層），每幀 blit 背景、逐列偏移貼樹冠；動態層畫在上面。blueprint 模式另烘焙每格三種外觀＋揭露順序，每幀只畫新揭露的格子 |
 | `src/engine.ts` | 主迴圈、resize、debug overlay；blueprint 時鐘在 `update` 內推進，未到的步驟不更新風／花瓣／地面，空白鍵重播；`setTheme` 就地換主題（重烘焙，模擬狀態不重置）、`playBlueprint`、`setReducedMotion`（prefers-reduced-motion：不起陣風、花瓣釋放 × `PETALS.reducedRate`）；debug overlay 的 `frame` 為每幀模擬＋渲染耗時 |

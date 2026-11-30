@@ -14,6 +14,7 @@ ascii-sakura 的逐階段開發筆記：每一階段做了什麼、遇到什麼�
 | 6 | 花筏、漣漪、路面堆積 | ✅ |
 | 7 | 夜櫻 / 紙張主題、blueprint 逐層展示 | ✅ |
 | 之後 | 主題路由與 `T` / `B` 快捷鍵；手機直立 / 平板 / 超寬螢幕的響應式取景 | ✅ |
+| 上線與打磨 | 線上 Demo、CI、減少動態效果與無障礙、效能實測、分享預覽、測試補齊 | ✅ |
 
 ## 架構
 
@@ -42,3 +43,16 @@ ascii-sakura 的逐階段開發筆記：每一階段做了什麼、遇到什麼�
 - **Stage 6 地面**：我要求加強路面堆積。AI 分析出近景小路上方沒有樹冠、花瓣根本落不到那裡，於是加上「畫面外上方的樹」從上緣落花（並寫進 `CLAUDE.md` 當作明確例外）；我又回饋漣漪太快、範圍太大，調慢縮小。
 - **Stage 7 主題**：夜櫻只把光源改成由下往上時，樹冠上下亮度幾乎一樣，AI 加了「越往上燈光越弱」的衰減才有點燈的感覺；紙張主題把亮度 → 字元密度反轉（墨越多越暗）。白天主題用輸出指紋測試確保重構前後一模一樣。
 - **之後・操作與手機**：我提出「使用者要怎麼切換日夜」的 UX 問題，並指定參考 ascii-sharks 的做法——AI 讀了原始碼，發現它是一個主題一個路由；我們採用路由，再多加 `T` / `B` 快捷鍵就地切換。我用手機實測發現直立畫面被壓扁，AI 改成依寬高比決定取景框，桌機畫面保持不變。
+
+## 上線與打磨
+
+功能做完後，我請 AI 以面試官的角度審視整個專案，列出亮點與缺口，再依優先順序逐項補上。每一項開一個 PR、CI 通過才合併。以下記錄過程中的判斷，以及中途發現的錯誤。
+
+- **線上 Demo 與 CI**（[PR 4](https://github.com/Cheryl33990/ascii-sakura/pull/4)）：GitHub Actions 每次 push / PR 跑 typecheck、測試與 build，並部署到 GitHub Pages。程式原本就透過 `import.meta.env.BASE_URL` 支援子路徑，build 時加上 `--base` 就能部署，不用改程式碼。
+- **視窗 0×0 時動畫卡死**（[PR 5](https://github.com/Cheryl33990/ascii-sakura/pull/5)）：驗證部署版本時，console 出現一個 `drawImage` 錯誤。用 0×0 的 iframe 載入頁面再放大，就能穩定重現：畫面一直空白、不再更新。根因是第一幀對 0 尺寸的離屏 canvas 呼叫 `drawImage` 而丟出例外；下一幀的 `requestAnimationFrame` 排在 render 之後，所以迴圈就此中斷，之後 resize 重新烘焙了也沒人畫。修正方式是畫布沒有面積時跳過渲染。
+- **減少動態效果與無障礙**（[PR 6](https://github.com/Cheryl33990/ascii-sakura/pull/6)）：系統開啟「減少動態效果」時不起陣風（沒有櫻吹雪、樹冠不擺動），花瓣量降到 40%；拖曳吹風保留，因為那是使用者自己觸發的動作。canvas 加上 `role="img"` 與中英文場景描述。
+- **效能宣稱附上數據**（[PR 6](https://github.com/Cheryl33990/ascii-sakura/pull/6)）：README 原本只寫「1080p 60fps」。debug overlay 加了每幀耗時 `frame`，實測 1920×1080、DPR 1.5（畫布 2880×1620）下平均 1.7 ms、最差 2.8 ms。第一次量的時候預覽面板是隱藏的，`requestAnimationFrame` 被節流到每秒 2 幀，數字不能用，打開面板後才重量。
+- **分享預覽、favicon、GIF 瘦身**（[PR 7](https://github.com/Cheryl33990/ascii-sakura/pull/7)）：GIF 試過兩條路都放棄——動畫 WebP 反而比 GIF 大（ASCII 畫面的高頻雜訊壓不動），縮小到 800 寬則字元糊成一片、失去 ASCII 的辨識度。最後用不損畫質的差異編碼，並把夜櫻首圖裁成包含陣風的 8 秒（只留前 8 秒能更小，但那段沒有櫻吹雪）：7.4 MB → 6.1 MB。
+- **英文使用者先閃中文**（[PR 7](https://github.com/Cheryl33990/ascii-sakura/pull/7)）：導覽列在 JS 切換成正確語言前先隱藏，頁面預設語言改為英文。
+- **debug overlay 與測試補齊**（[PR 8](https://github.com/Cheryl33990/ascii-sakura/pull/8)）：overlay 原本每幀都建新陣列，還會掃描整張地圖（約 3 萬格）算圖層數量，但圖層只在 resize 時會變，改成 resize 時算一次。`math`、`noise`、`pile` 補上獨立測試。寫 fbm 測試時，原本的斷言「octave 越多、變化越大」失敗了，錯在前提而不是程式：fbm 會把振幅正規化，總變化量不一定變大。實測三組種子後，改成比較「短距離變化佔長距離變化的比例」。
+- **顏色集中到 theme.ts**：`CLAUDE.md` 規定顏色只能寫在 `theme.ts`，第二輪審視卻發現 renderer 與 blueprint 還有 14 處顏色常值（藍圖模式、圖層／光照檢視、debug overlay）。全部搬回 `theme.ts`，並加上 `tests/colors.test.ts` 掃描原始碼把關；為了確認這個測試不是永遠會過，先故意塞一個顏色進去，確認它會失敗。

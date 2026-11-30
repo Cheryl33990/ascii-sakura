@@ -145,3 +145,34 @@ export function lightFor(theme: Theme): LightConfig {
 }
 
 export const css = (c: RGB): string => `rgb(${c.map(Math.round).join(",")})`;
+export const cssAlpha = (c: RGB, a: number): string => `rgba(${c.map(Math.round).join(",")},${a})`;
+
+/** Colours that stay the same in every theme: the blueprint reveal (always drafting blue)
+ *  and the diagnostic views. They live here too, so every colour is in this one module. */
+export const BLUEPRINT_COLORS = {
+  bg: [14, 34, 66] as RGB,
+  grid: [34, 70, 112] as RGB, // faint construction grid
+  outline: [150, 220, 245] as RGB,
+  fill: [70, 130, 175] as RGB, // sparse interior hatching
+  label: [180, 230, 250] as RGB,
+  labelBg: [10, 26, 52] as RGB, // caption panel, drawn at labelBgAlpha
+  labelBgAlpha: 0.82,
+};
+
+export const DEBUG_COLORS = {
+  /** `?view=layers`, indexed by Layer: sky, canopy, trunk, grass, water, stone, path. */
+  layers: [
+    [110, 160, 230], [255, 150, 190], [140, 100, 80], [80, 170, 80],
+    [60, 110, 220], [160, 160, 160], [240, 220, 200],
+  ] as readonly RGB[],
+  /** `?view=light`: grey from no light to full light on canopy and path… */
+  lightGrey: [30, 255] as const,
+  /** …water from no canopy reflection to full… */
+  lightWater: [[40, 80, 200], [255, 120, 180]] as [RGB, RGB],
+  /** …and everything else. */
+  lightOther: [20, 20, 24] as RGB,
+  /** `?debug` overlay panel and text. */
+  overlayBg: [0, 0, 0] as RGB,
+  overlayBgAlpha: 0.7,
+  overlayText: [153, 255, 238] as RGB,
+};
