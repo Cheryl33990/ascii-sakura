@@ -107,6 +107,26 @@ describe("Pile", () => {
     expect(pile.log[0]).toBe(pathCell);
   });
 
+  it("sweeps petals landing just beside the path onto it, but not from far away", () => {
+    const pile = new Pile(1);
+    pile.reset(map);
+    // Grass right of the path, in a row that has path.
+    const worldX = (i: number) => (((i % cols) + 0.5) / cols - SCENE.vp.u) * map.depth[i];
+    const near = firstCell(Layer.Grass, (c, r) => {
+      const i = r * cols + c;
+      const x = worldX(i);
+      return x > SCENE.path[1] && x < SCENE.path[1] + PILE.sweepWorld * 0.5 && map.layer[i - 1] === Layer.Path;
+    });
+    expect(pile.addNear(near)).toBe(true);
+    expect(pile.piled).toBe(1);
+    const target = pile.log[0];
+    expect(map.layer[target]).toBe(Layer.Path);
+    expect(Math.floor(target / cols)).toBe(Math.floor(near / cols));
+    const far = firstCell(Layer.Grass, (c, r) => worldX(r * cols + c) < SCENE.river[0] - 0.5);
+    expect(pile.addNear(far)).toBe(false);
+    expect(pile.piled).toBe(1);
+  });
+
   it("weathers away over time", () => {
     const pile = new Pile(1);
     pile.reset(map);
@@ -191,6 +211,20 @@ describe("landing", () => {
       expect(p.alive[k]).toBe(1);
     }
     expect(floating).toBe(p.floatCount);
+  });
+
+  it("piles petals on the foreground path too (fed by the overhead trees)", () => {
+    const g = ground();
+    const p = new Petals(1);
+    p.reset(map, light);
+    for (let t = 0; t < 60; t += STEP) { g.ripples.update(STEP); g.pile.update(STEP); p.update(STEP, CALM, g); }
+    let fg = 0, fgPath = 0;
+    for (let i = 0; i < map.layer.length; i++) {
+      if (map.layer[i] !== Layer.Path || Math.floor(i / cols) < rows * 0.55) continue;
+      fgPath++;
+      if (g.pile.level[i] > 0) fg++;
+    }
+    expect(fg / fgPath).toBeGreaterThan(0.03);
   });
 
   it("is deterministic with ground effects", () => {

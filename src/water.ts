@@ -21,7 +21,7 @@ export const WATER = {
   driftScale: [3, 1.2] as const, // noise frequency in (x, z)
   driftTime: 0.15, // noise drift per second
   windDrag: 0.12, // fraction of the air speed a floating petal picks up
-  maxFloat: 150, // floating petals (within the 600 pool, leaving room for the air); the oldest sinks beyond this
+  maxFloat: 90, // floating petals (within the 600 pool, leaving room for the air); the oldest sinks beyond this
   // Ripples
   maxRipples: 48,
   rippleLife: 1.5, // s

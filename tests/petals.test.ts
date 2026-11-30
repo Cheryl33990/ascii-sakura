@@ -56,6 +56,7 @@ describe("Petals", () => {
       // Undo the single step of motion to recover the spawn cell.
       const c = Math.floor(p.x[k] - p.vx[k] * STEP);
       const r = Math.floor(p.y[k] - p.vy[k] * STEP);
+      if (r < 0) continue; // from the overhead trees above the frame (tested separately)
       const i = r * cols + c;
       expect(map.layer[i]).toBe(Layer.Canopy);
       expect(p.z[k]).toBe(map.depth[i]);
@@ -63,6 +64,31 @@ describe("Petals", () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(0);
+  });
+
+  it("releases overhead petals above the frame, over the near path, landing in the foreground", () => {
+    const p = new Petals(5);
+    p.reset(map, light);
+    const before = new Uint8Array(PETALS.max);
+    let seen = 0;
+    const o = PETALS.overhead;
+    for (let t = 0; t < 10; t += STEP) {
+      before.set(p.alive);
+      p.update(STEP);
+      for (let k = 0; k < PETALS.max; k++) {
+        if (before[k] || !p.alive[k]) continue; // only petals released this step
+        if (p.y[k] - p.vy[k] * STEP >= 0) continue; // canopy petal
+        seen++;
+        expect(p.y[k] - p.vy[k] * STEP).toBeGreaterThanOrEqual(-o.rowsAbove);
+        expect(p.x[k]).toBeGreaterThanOrEqual(-1);
+        expect(p.x[k]).toBeLessThan(cols + 1);
+        expect(p.z[k]).toBeGreaterThanOrEqual(o.z[0]);
+        expect(p.z[k]).toBeLessThanOrEqual(o.z[1]);
+        // Lands in the foreground: below the middle of the screen.
+        expect(p.ground[k]).toBeGreaterThan(rows * 0.6);
+      }
+    }
+    expect(seen).toBeGreaterThan(10);
   });
 
   it("falls fastest in the near layer and slowest in the far layer", () => {

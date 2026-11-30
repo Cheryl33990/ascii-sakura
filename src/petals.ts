@@ -10,8 +10,8 @@
  * the canopy sheds far more in gusts or where the viewer drags wind through it.
  *
  * Stage 6: where a petal lands decides what happens next — on water it floats away
- * with the current (a raft petal) and starts a ripple, on the path it adds to the pile,
- * anywhere else it is gone.
+ * with the current (a raft petal) and starts a ripple, on the path (or the ground right
+ * beside it) it adds to the pile, anywhere else it is gone.
  *
  * Units are cells (fractional col / row) and seconds. The pool is a fixed set of typed
  * arrays: nothing is allocated per step. Pure simulation — no canvas.
@@ -29,7 +29,7 @@ export const PETALS = {
   /** Depth thresholds: z < near → Near, z < mid → Mid, else Far. */
   layerZ: { near: 2.5, mid: 6 },
   /** Releases per second per layer, at the reference grid size (scaled by grid area). */
-  rate: [20, 18, 15] as readonly number[], // ≈ 450 live at 1920×1080, headroom under max
+  rate: [17, 15, 13] as readonly number[], // with overhead + rafts ≈ 500–560 live at 1920×1080, under max
   refCells: 309 * 93, // 1920×1080 at 10px
   /** On-screen speed multiplier per layer (≈ 1/z): near fast, far slow. */
   speed: [1, 0.55, 0.3] as readonly number[],
@@ -52,6 +52,15 @@ export const PETALS = {
   dragShedRate: 160, // petals/s at full drag speed
   dragShedRadius: [8, 4] as const, // cols, rows (cells are ~2× taller than wide)
   dragShedTries: 6, // random cells tried per release to find canopy
+  /** Trees above the frame over the near path (not in the scene map): petals enter from
+   *  just above the top edge and fall onto the foreground path, where no visible canopy is. */
+  overhead: {
+    rate: 14, // releases/s at the reference grid size (scaled like `rate`, and by gusts)
+    x: [-0.1, 1.4] as const, // world lateral range (the path is 0..1.3)
+    z: [1.0, 3.2] as const, // world depth range: the foreground stretch of the path
+    rowsAbove: 3, // start this many rows above the top edge, at most
+    tries: 4, // attempts to find a start position that is on screen horizontally
+  },
 };
 
 /** What petals need from the wind; WindField implements it, tests can stub it. */
@@ -119,6 +128,7 @@ export class Petals {
   private dragAcc = 0;
   private cum: Float32Array[] = [];
   private spawnAcc = new Float32Array(PETAL_LAYERS);
+  private overheadAcc = 0;
   private rateScale = 1;
 
   constructor(private readonly seed = 1) {
@@ -179,6 +189,12 @@ export class Petals {
         this.spawnAt(this.pick(L), map);
       }
     }
+    this.overheadAcc += PETALS.overhead.rate * this.rateScale * factor * dt;
+    while (this.overheadAcc >= 1) {
+      this.overheadAcc -= 1;
+      if (this.freeTop === 0) { this.overheadAcc = 0; break; }
+      this.spawnOverhead(map);
+    }
 
     const { drag, flutter, swayFollow, terminal, windTumble } = PETALS;
     for (let p = 0; p < PETALS.max; p++) {
@@ -221,7 +237,8 @@ export class Petals {
       ground.ripples.add(this.tmp[0], this.tmp[1]);
       return;
     }
-    if (L === Layer.Path) ground.pile.add(cell);
+    // On the path — or the grass / stone right beside it — the petal joins the pile.
+    if (L === Layer.Path || L === Layer.Grass || L === Layer.Stone) ground.pile.addNear(cell);
     this.kill(p);
   }
 
@@ -285,12 +302,34 @@ export class Petals {
   }
 
   private spawnAt(cell: number, map: SceneMap): number {
+    const x = (cell % map.cols) + this.rng();
+    const y = Math.floor(cell / map.cols) + this.rng();
+    return this.place(x, y, map.depth[cell], cell, map);
+  }
+
+  /** A petal from the trees above the frame: start just above the top edge at a depth over
+   *  the near path, so it lands on the foreground path. Skipped if no try lands on screen. */
+  private spawnOverhead(map: SceneMap): void {
+    const o = PETALS.overhead;
+    for (let t = 0; t < o.tries; t++) {
+      const z = o.z[0] + this.rng() * (o.z[1] - o.z[0]);
+      const x = o.x[0] + this.rng() * (o.x[1] - o.x[0]);
+      const col = (SCENE.vp.u + x / z) * map.cols;
+      if (col < 0 || col >= map.cols) continue;
+      const y = -this.rng() * o.rowsAbove;
+      this.place(col, y, z, -1 - Math.floor(col), map);
+      return;
+    }
+  }
+
+  /** Fill a free slot with a new airborne petal at cell position (x, y), depth z.
+   *  `key` only varies the colour tone. */
+  private place(x: number, y: number, z: number, key: number, map: SceneMap): number {
     const p = this.free[--this.freeTop];
-    const z = map.depth[cell];
     const L = layerForDepth(z);
     const s = PETALS.speed[L];
-    this.x[p] = (cell % map.cols) + this.rng();
-    this.y[p] = Math.floor(cell / map.cols) + this.rng();
+    this.x[p] = x;
+    this.y[p] = y;
     this.vx[p] = 0;
     this.vy[p] = 0;
     this.z[p] = z;
@@ -299,7 +338,7 @@ export class Petals {
     this.omega[p] = PETALS.swayOmega[0] + this.rng() * (PETALS.swayOmega[1] - PETALS.swayOmega[0]);
     this.amp[p] = s * (PETALS.swayAmp[0] + this.rng() * (PETALS.swayAmp[1] - PETALS.swayAmp[0]));
     this.ground[p] = Math.min(map.rows, groundRow(z, map.rows));
-    this.tone[p] = Math.floor(hash3(p, cell, this.seed) * PETALS.tones);
+    this.tone[p] = Math.floor(hash3(p, key, this.seed) * PETALS.tones);
     this.alive[p] = 1;
     this.count++;
     this.spawned++;
@@ -322,6 +361,7 @@ export class Petals {
     this.spawned = 0;
     this.dragAcc = 0;
     this.spawnAcc.fill(0);
+    this.overheadAcc = 0;
     for (let k = 0; k < PETALS.max; k++) this.free[k] = PETALS.max - 1 - k;
     this.freeTop = PETALS.max;
   }
