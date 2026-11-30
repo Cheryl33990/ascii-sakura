@@ -219,6 +219,13 @@ export class SakuraEngine {
     this.bpReplay = true;
   }
 
+  /** Leave the blueprint reveal: the next frame draws the full scene again. Petals, wind and
+   *  piles carry on from wherever the reveal had brought them. */
+  stopBlueprint(): void {
+    this.blueprint = false;
+    this.bpReplay = false;
+  }
+
   private update(dt: number): void {
     this.time += dt;
     let wind = true, ground = true;
