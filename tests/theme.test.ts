@@ -23,7 +23,7 @@ function allColors(t: Theme): RGB[] {
   return [
     t.bg, t.haze, t.sky.zenith, t.sky.horizon, ...t.canopy, t.path.dim, t.path.bright, t.path.shadow,
     t.trunk, t.grass.lo, t.grass.hi, t.grass.petal, t.stone, t.water.deep, t.water.light, ...t.water.sky,
-    ...t.petals.flat(), ...t.float, ...t.ripple, t.pile.lit, t.pile.shade,
+    ...t.petals.flat(), ...t.float, ...t.ripple, t.pile.lit, t.pile.shade, t.ui,
   ];
 }
 
@@ -43,6 +43,7 @@ describe("themes", () => {
     it(`${name}: petals and blossoms stand out from the background`, () => {
       for (const tone of t.petals[0]) expect(contrast(tone, t.bg)).toBeGreaterThan(3);
       expect(contrast(t.canopy[1], t.bg)).toBeGreaterThan(2);
+      expect(contrast(t.ui, t.bg)).toBeGreaterThan(4.5); // nav text stays readable
     });
   }
 });

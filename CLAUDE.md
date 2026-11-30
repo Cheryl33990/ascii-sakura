@@ -28,7 +28,10 @@
 | `src/theme.ts` | 主題（`day` / `night` 夜櫻點燈 / `paper` 紙張墨色）：renderer 用到的**所有顏色**＋光照覆寫；`ink` 主題反轉亮度→字元密度。顏色只能寫在這裡 |
 | `src/blueprint.ts` | 純函式：blueprint 逐層展示的步驟表與時間軸 `blueprintStage(t)`，參數集中在 `BLUEPRINT` |
 | `src/renderer.ts` | 靜態場景烘焙成離屏 canvas（背景＝無樹冠場景、樹冠另一層），每幀 blit 背景、逐列偏移貼樹冠；動態層畫在上面。blueprint 模式另烘焙每格三種外觀＋揭露順序，每幀只畫新揭露的格子 |
-| `src/engine.ts` | 主迴圈、resize、debug overlay；blueprint 時鐘在 `update` 內推進，未到的步驟不更新風／花瓣／地面，空白鍵重播 |
+| `src/engine.ts` | 主迴圈、resize、debug overlay；blueprint 時鐘在 `update` 內推進，未到的步驟不更新風／花瓣／地面，空白鍵重播；`setTheme` 就地換主題（重烘焙，模擬狀態不重置）、`playBlueprint` |
+| `src/routes.ts` | 純函式：網址 ↔ 主題／blueprint（`/`、`/night`、`/paper`、`/blueprint`，`?theme=` 優先）、`T` 的主題循環 |
+| `src/main.ts` | 頁面外框：讀網址、右上角導覽連結（HTML，非粒子）、`T` / `B` 快捷鍵、同步網址與頁面配色 |
+| `vite.config.ts` | build 時把 index.html 複製到每個路由（`night/index.html`…），靜態主機也能直接開路由 |
 | `src/math.ts` | 純函式數學工具 |
 
 ## 效能目標
@@ -44,6 +47,7 @@
 5. ✅ 陣風 → 櫻吹雪大量釋放、樹冠擺動；滑鼠拖曳吹風
 6. ✅ 花筏（落水花瓣隨水流漂）、漣漪、路面堆積
 7. ✅ 夜櫻主題 + 紙張淺色主題 + blueprint 逐層展示模式（`?theme=day|night|paper`、`?blueprint`，可併用）
+   - 之後：主題路由 `/night` `/paper` `/blueprint`＋導覽連結＋`T` 切換主題、`B` 播放藍圖（參考 ascii-sharks 的一主題一路由）
 
 ## 工作規則
 - 每次改動後跑 `npm run typecheck && npm test`，兩者都要過。

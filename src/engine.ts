@@ -55,9 +55,10 @@ export class SakuraEngine {
   private fpsTimer = 0;
   private bakeMs = 0;
   private readonly debug: boolean;
-  private readonly lightCfg: LightConfig;
+  private lightCfg: LightConfig;
+  private behind!: SceneMap; // the scene without canopy, the backdrop the sway uncovers
   // Blueprint reveal clock (simulation time) and its derived state; Space replays.
-  private readonly blueprint: boolean;
+  private blueprint: boolean;
   private bpTime = 0;
   private bpEpoch = 0;
   private bpReplay = false;
@@ -66,6 +67,7 @@ export class SakuraEngine {
     if (this.blueprint && e.code === "Space") { this.bpReplay = true; e.preventDefault(); }
   };
   private readonly onResize = () => this.resize();
+  private readonly isScene: boolean;
   private readonly onDown = (e: PointerEvent) => {
     this.dragging = true;
     this.canvas.setPointerCapture?.(e.pointerId);
@@ -100,6 +102,7 @@ export class SakuraEngine {
     this.lightCfg = lightFor(theme);
     const view = opts.view ?? "scene";
     this.blueprint = (opts.blueprint ?? false) && view === "scene";
+    this.isScene = view === "scene";
     this.renderer = new Renderer(canvas, this.grid, view, theme, this.blueprint);
     this.seed = opts.seed ?? 1;
     this.debug = opts.debug ?? false;
@@ -148,13 +151,9 @@ export class SakuraEngine {
     const h = this.canvas.clientHeight || window.innerHeight;
     this.grid.resize(w, h);
     this.renderer.resize(w, h);
-    const t0 = performance.now();
     this.scene = buildScene(this.grid.cols, this.grid.rows, this.seed);
-    this.lighting = buildLighting(this.scene, this.seed, this.lightCfg);
-    // Backdrop the swaying canopy uncovers: the same scene without canopy.
-    const behind = buildScene(this.grid.cols, this.grid.rows, this.seed, { canopy: false });
-    this.renderer.bakeScene(this.scene, this.lighting, { map: behind, lm: buildLighting(behind, this.seed, this.lightCfg) });
-    this.bakeMs = performance.now() - t0;
+    this.behind = buildScene(this.grid.cols, this.grid.rows, this.seed, { canopy: false });
+    this.bake();
     this.petals.reset(this.scene, this.lighting.light);
     this.wind.reset(this.grid.cols, this.grid.rows);
     this.ground.ripples.clear();
@@ -163,6 +162,30 @@ export class SakuraEngine {
     this.bpTime = 0;
     this.bpEpoch++;
     blueprintStage(0, this.bp);
+  }
+
+  /** Light and rasterise the current scene in the current theme (scene maps are theme-free). */
+  private bake(): void {
+    const t0 = performance.now();
+    this.lighting = buildLighting(this.scene, this.seed, this.lightCfg);
+    const behind = { map: this.behind, lm: buildLighting(this.behind, this.seed, this.lightCfg) };
+    this.renderer.bakeScene(this.scene, this.lighting, behind);
+    this.bakeMs = performance.now() - t0;
+  }
+
+  /** Switch theme in place: re-light and re-bake; petals, wind and piles carry on. */
+  setTheme(theme: Theme): void {
+    this.lightCfg = lightFor(theme);
+    this.renderer.setTheme(theme);
+    this.bake();
+  }
+
+  /** Start (or restart) the blueprint reveal. Applied at the next simulation step. */
+  playBlueprint(): void {
+    if (!this.isScene) return;
+    this.renderer.enableBlueprint();
+    this.blueprint = true;
+    this.bpReplay = true;
   }
 
   private update(dt: number): void {

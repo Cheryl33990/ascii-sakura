@@ -186,23 +186,42 @@ export class Renderer {
   private revDone = 0; // renderer-side cursor (entries already drawn)
   private revEpoch = -1;
 
-  private readonly bg: string;
-  private readonly petalColor: string[];
-  private readonly rippleColor: string[];
-  private readonly floatColor: string[];
+  private theme: Theme = DAY;
+  private bg = "";
+  private petalColor: string[] = [];
+  private rippleColor: string[] = [];
+  private floatColor: string[] = [];
+  /** Last baked scene, kept so blueprint mode can be switched on without a resize. */
+  private baked: { map: SceneMap; lm: LightMap } | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement, private grid: Grid, private view: View = "scene",
-    readonly theme: Theme = DAY, blueprint = false,
+    theme: Theme = DAY, blueprint = false,
   ) {
-    if (blueprint && view === "scene") this.revealCache = document.createElement("canvas");
+    this.setTheme(theme);
+    if (blueprint) this.enableBlueprint();
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2D canvas not supported");
+    this.ctx = ctx;
+  }
+
+  /** Swap the palette. The caller re-bakes the scene; dynamic layers pick it up next frame. */
+  setTheme(theme: Theme): void {
+    this.theme = theme;
     this.bg = css(theme.bg);
     this.petalColor = theme.petals.flat().map(css);
     this.rippleColor = theme.ripple.map(css);
     this.floatColor = theme.float.map(css);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("2D canvas not supported");
-    this.ctx = ctx;
+    this.pileEpoch = -1; // pile glyphs are redrawn in the new colours
+  }
+
+  /** Blueprint mode needs its own cache and per-cell looks; build them on first use. */
+  enableBlueprint(): void {
+    if (this.revealCache || this.view !== "scene") return;
+    this.revealCache = document.createElement("canvas");
+    this.revealCache.width = this.canvas.width;
+    this.revealCache.height = this.canvas.height;
+    if (this.baked) this.bakeReveal(this.baked.map, this.baked.lm);
   }
 
   /** Match the backing store to the CSS size so glyphs stay crisp on HiDPI. */
@@ -235,6 +254,7 @@ export class Renderer {
     });
     this.rasterize(this.canopyCache, false, map, (i, c, r) =>
       this.split && map.layer[i] === Layer.Canopy ? shadeCell(map, lm, i, c, r, this.theme) : null);
+    this.baked = { map, lm };
     if (this.revealCache) this.bakeReveal(map, lm);
   }
 

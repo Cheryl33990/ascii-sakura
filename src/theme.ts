@@ -46,6 +46,8 @@ export interface Theme {
   pile: { lit: RGB; shade: RGB };
   /** Lighting overrides merged over LIGHT. */
   light: Partial<LightConfig>;
+  /** Page chrome (nav links, key hints) drawn over the scene. */
+  ui: RGB;
 }
 
 const DAY_SKY_ZENITH: RGB = [96, 150, 215];
@@ -72,6 +74,7 @@ export const DAY: Theme = {
   ripple: [[120, 170, 220], [160, 205, 240], [210, 235, 255]],
   pile: { lit: [255, 214, 228], shade: [170, 110, 140] },
   light: {},
+  ui: [236, 214, 226],
 };
 
 /** Yozakura: light-up from below (lanterns along the path), a starry dark sky. */
@@ -95,6 +98,7 @@ export const NIGHT: Theme = {
   float: [[214, 152, 184], [174, 134, 174], [124, 114, 156]],
   ripple: [[44, 64, 116], [74, 104, 164], [134, 164, 214]],
   pile: { lit: [255, 200, 204], shade: [92, 58, 88] },
+  ui: [206, 196, 236],
   light: {
     // Toward the light: below and slightly toward the viewer, so crowns glow from underneath.
     sun: norm([0.2, -1, -0.45]),
@@ -129,6 +133,7 @@ export const PAPER: Theme = {
   ripple: [[106, 136, 188], [76, 106, 166], [36, 66, 136]],
   pile: { lit: [226, 140, 172], shade: [172, 70, 110] },
   light: {},
+  ui: [96, 56, 70],
 };
 
 export const THEMES = { day: DAY, night: NIGHT, paper: PAPER } as const;
