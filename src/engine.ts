@@ -135,7 +135,9 @@ export class SakuraEngine {
         this.acc -= STEP;
       }
       this.trackFps(elapsed);
-      this.render();
+      // A 0×0 viewport (hidden iframe, collapsed pane) has nothing to draw, and drawImage of a
+      // 0-sized cache throws, which would end this loop for good. Skip until a resize gives area.
+      if (this.canvas.width > 0 && this.canvas.height > 0) this.render();
       this.raf = requestAnimationFrame(frame);
     };
     this.raf = requestAnimationFrame(frame);
