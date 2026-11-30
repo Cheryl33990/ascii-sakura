@@ -23,15 +23,19 @@ describe("WindField", () => {
 
   it("brings a gust within the longest gap, and gusts stay bounded", () => {
     const w = field();
-    let peak = 0, firstGust = -1;
+    // Track the extremes in the loop and assert once: an expect() per step is what made
+    // these long simulations slow.
+    let peak = 0, firstGust = -1, sMin = Infinity, sMax = -Infinity;
     for (let t = 0; t < 120; t += STEP) {
       w.update(STEP);
       const s = w.strength();
-      expect(s).toBeGreaterThanOrEqual(0);
-      expect(s).toBeLessThanOrEqual(1);
+      sMin = Math.min(sMin, s);
+      sMax = Math.max(sMax, s);
       if (s > 0.05 && firstGust < 0) firstGust = t;
       peak = Math.max(peak, Math.abs(w.gustSpeed()));
     }
+    expect(sMin).toBeGreaterThanOrEqual(0);
+    expect(sMax).toBeLessThanOrEqual(1);
     expect(firstGust).toBeGreaterThan(0);
     expect(firstGust).toBeLessThanOrEqual(WIND.gustGap[1] + 0.1);
     expect(peak).toBeGreaterThanOrEqual(WIND.gustStrength[0] * 0.9);
@@ -78,15 +82,18 @@ describe("WindField", () => {
     const w = field();
     w.update(STEP);
     expect(Array.from(w.sway).every((o) => o === 0)).toBe(true);
-    let moved = false;
+    // Same checks as per-row expects, gathered first: 60 s × 80 rows would be ~580k expect() calls.
+    let moved = false, allWhole = true, widest = 0;
     for (let t = 0; t < 60; t += STEP) {
       w.update(STEP);
       for (const o of w.sway) {
-        expect(Number.isInteger(o)).toBe(true);
-        expect(Math.abs(o)).toBeLessThanOrEqual(WIND.swayMax);
+        if (!Number.isInteger(o)) allWhole = false;
+        widest = Math.max(widest, Math.abs(o));
         if (o !== 0) moved = true;
       }
     }
+    expect(allWhole).toBe(true);
+    expect(widest).toBeLessThanOrEqual(WIND.swayMax);
     expect(moved).toBe(true);
   });
 });

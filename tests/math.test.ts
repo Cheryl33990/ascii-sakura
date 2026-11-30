@@ -65,14 +65,16 @@ describe("mulberry32", () => {
 
   it("stays in [0, 1) with a mean near 1/2", () => {
     const r = mulberry32(7);
-    let sum = 0;
+    let sum = 0, lo = Infinity, hi = -Infinity;
     const N = 20000;
     for (let i = 0; i < N; i++) {
       const v = r();
-      expect(v).toBeGreaterThanOrEqual(0);
-      expect(v).toBeLessThan(1);
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
       sum += v;
     }
+    expect(lo).toBeGreaterThanOrEqual(0);
+    expect(hi).toBeLessThan(1);
     expect(Math.abs(sum / N - 0.5)).toBeLessThan(0.01);
   });
 });
