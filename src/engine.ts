@@ -5,8 +5,10 @@
 import { Grid, type GridSpec, DEFAULT_GRID } from "./grid";
 import { Renderer, type View } from "./renderer";
 import { buildLighting, type LightMap } from "./light";
-import { PETALS, Petals } from "./petals";
+import { PETALS, Petals, type Ground } from "./petals";
+import { Pile } from "./pile";
 import { buildScene, layerCounts, type SceneMap } from "./scene";
+import { Ripples } from "./water";
 import { WindField } from "./wind";
 
 export interface EngineOptions {
@@ -28,6 +30,8 @@ export class SakuraEngine {
   lighting!: LightMap;
   readonly petals: Petals;
   readonly wind: WindField;
+  /** Stage 6: where landed petals go — ripples on the river, piles on the path. */
+  readonly ground: Ground;
   /** Pointer drag samples [col, row, vcol, vrow, dt] queued by input handlers and
    *  applied inside update(), so the simulation stays in the fixed step. */
   private dragQ = new Float32Array(DRAG_QUEUE * 5);
@@ -81,6 +85,7 @@ export class SakuraEngine {
     this.debug = opts.debug ?? false;
     this.petals = new Petals(this.seed);
     this.wind = new WindField(this.seed);
+    this.ground = { ripples: new Ripples(), pile: new Pile(this.seed) };
     this.resize();
     window.addEventListener("resize", this.onResize);
     canvas.style.touchAction = "none";
@@ -130,6 +135,8 @@ export class SakuraEngine {
     this.bakeMs = performance.now() - t0;
     this.petals.reset(this.scene, this.lighting.light);
     this.wind.reset(this.grid.cols, this.grid.rows);
+    this.ground.ripples.clear();
+    this.ground.pile.reset(this.scene);
     this.dragN = 0;
   }
 
@@ -144,11 +151,16 @@ export class SakuraEngine {
     }
     this.dragN = 0;
     this.wind.update(dt);
-    this.petals.update(dt, this.wind);
+    this.ground.ripples.update(dt);
+    this.ground.pile.update(dt);
+    this.petals.update(dt, this.wind, this.ground);
   }
 
   private render(): void {
-    this.renderer.draw(this.wind.sway);
+    // Back to front: backdrop, things on the ground/water, the swaying canopy, petals in the air.
+    this.renderer.drawBackdrop();
+    this.renderer.drawGround(this.petals, this.ground.ripples, this.ground.pile, this.scene, this.lighting);
+    this.renderer.drawCanopy(this.wind.sway);
     this.renderer.drawPetals(this.petals, this.scene);
     if (this.debug) {
       const counts = layerCounts(this.scene);
@@ -157,6 +169,9 @@ export class SakuraEngine {
         `grid   ${this.grid.cols} x ${this.grid.rows}`,
         `bake   ${this.bakeMs.toFixed(0)} ms`,
         `petals ${this.petals.count}/${PETALS.max}`,
+        `float  ${this.petals.floatCount}`,
+        `ripple ${this.ground.ripples.count}`,
+        `piled  ${this.ground.pile.piled}`,
         `wind   ${this.wind.uAt(this.grid.cols * 0.5, this.grid.rows * 0.3).toFixed(1)} c/s`,
         `gust   ${this.wind.strength().toFixed(2)}`,
         ...Object.entries(counts).map(([k, n]) => `${k.padEnd(6)} ${n}`),

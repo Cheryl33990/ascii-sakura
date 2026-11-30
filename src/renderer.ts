@@ -9,8 +9,10 @@
 import { Grid } from "./grid";
 import { clamp, hash3, lerp, smoothstep } from "./math";
 import type { LightMap } from "./light";
-import { PETALS, PETAL_LAYERS, occludes, type Petals } from "./petals";
-import { Layer, type SceneMap } from "./scene";
+import { PETALS, PETAL_LAYERS, layerForDepth, occludes, type Petals } from "./petals";
+import { PILE, type Pile } from "./pile";
+import { Layer, SCENE, type SceneMap } from "./scene";
+import { WATER, type Ripples } from "./water";
 
 export type RGB = [number, number, number];
 export type View = "scene" | "layers" | "light";
@@ -59,6 +61,18 @@ const PETAL_GLYPHS: readonly string[][] = [
   [".", "'", "`", "."],
 ];
 const PETAL_BUCKETS = PETAL_LAYERS * PETALS.tones;
+
+// Stage 6: rafts (floating petals) look a little wet and darker than airborne ones.
+const FLOAT_TONES: readonly RGB[] = [[236, 176, 200], [214, 172, 198], [192, 176, 204]]; // near, mid, far
+const FLOAT_GLYPHS: readonly string[][] = [["o", "*"], ["+", ","], ["."]];
+// Ripple rings: water highlights, brightest when fresh.
+const RIPPLE_TONES: readonly RGB[] = [[120, 170, 220], [160, 205, 240], [210, 235, 255]];
+const RIPPLE_LEVELS = RIPPLE_TONES.length;
+const RIPPLE_CAP = 4096; // ring cells per level per frame
+// Path pile: one glyph per level; colour follows the baked path light (dappled shade).
+const PILE_GLYPHS = ["", ".", "o", "@"];
+const PILE_LIT: RGB = [255, 214, 228];
+const PILE_SHADE: RGB = [170, 110, 140];
 
 /** Glyph ramp from sparse to dense, shared by canopy and path. */
 export const RAMP = [" ", ".", ":", "-", "=", "+", "*", "%", "#", "@"] as const;
@@ -170,6 +184,15 @@ export class Renderer {
   private petalIds = new Int32Array(PETAL_BUCKETS * PETALS.max);
   private petalN = new Int32Array(PETAL_BUCKETS);
   private petalColor = PETAL_TONES.flat().map((c) => `rgb(${c.map(Math.round).join(",")})`);
+  /** Stage 6: pile glyphs, updated incrementally from the Pile change log. */
+  private pileCache: HTMLCanvasElement = document.createElement("canvas");
+  private pileRead = 0; // renderer-side read position in pile.log (never written back)
+  private pileEpoch = -1;
+  private rippleCells = new Int32Array(RIPPLE_LEVELS * RIPPLE_CAP * 2); // per level: c, r pairs
+  private rippleN = new Int32Array(RIPPLE_LEVELS);
+  private rippleColor = RIPPLE_TONES.map((c) => `rgb(${c.join(",")})`);
+  private floatColor = FLOAT_TONES.map((c) => `rgb(${c.join(",")})`);
+  private box = new Int32Array(4);
 
   constructor(private canvas: HTMLCanvasElement, private grid: Grid, private view: View = "scene") {
     const ctx = canvas.getContext("2d");
@@ -180,7 +203,8 @@ export class Renderer {
   /** Match the backing store to the CSS size so glyphs stay crisp on HiDPI. */
   resize(widthPx: number, heightPx: number): void {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    for (const cv of [this.canvas, this.cache, this.canopyCache]) {
+    this.pileEpoch = -1; // the pile cache is redrawn at the new size
+    for (const cv of [this.canvas, this.cache, this.canopyCache, this.pileCache]) {
       cv.width = Math.round(widthPx * this.dpr);
       cv.height = Math.round(heightPx * this.dpr);
     }
@@ -247,32 +271,153 @@ export class Renderer {
     }
   }
 
-  /** Blit the backdrop, then the canopy with each row shifted by `sway[row]` whole cells.
-   *  Consecutive rows with the same offset go out as one drawImage. */
-  draw(sway?: Int8Array): void {
+  /** Blit the backdrop (in the scene view: the scene without its canopy). */
+  drawBackdrop(): void {
     const { ctx, dpr } = this;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.cache, 0, 0);
-    if (this.split) {
-      const W = this.canopyCache.width, H = this.canopyCache.height;
-      const rows = this.grid.rows;
-      let still = !sway || sway.length !== rows;
-      if (!still) { still = true; for (let r = 0; r < rows; r++) if (sway![r] !== 0) { still = false; break; } }
-      if (still || !sway) {
-        ctx.drawImage(this.canopyCache, 0, 0);
-      } else {
-        let r0 = 0;
-        for (let r = 1; r <= rows; r++) {
-          if (r < rows && sway[r] === sway[r0]) continue;
-          const y0 = Math.round(this.grid.toPx(0, r0)[1] * dpr);
-          const y1 = r === rows ? H : Math.round(this.grid.toPx(0, r)[1] * dpr);
-          const dx = Math.round(this.grid.toPx(sway[r0], 0)[0] * dpr);
-          if (y1 > y0) ctx.drawImage(this.canopyCache, 0, y0, W, y1 - y0, dx, y0, W, y1 - y0);
-          r0 = r;
-        }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** Blit the canopy with each row shifted by `sway[row]` whole cells.
+   *  Consecutive rows with the same offset go out as one drawImage. */
+  drawCanopy(sway?: Int8Array): void {
+    if (!this.split) return;
+    const { ctx, dpr } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const W = this.canopyCache.width, H = this.canopyCache.height;
+    const rows = this.grid.rows;
+    let still = !sway || sway.length !== rows;
+    if (!still) { still = true; for (let r = 0; r < rows; r++) if (sway![r] !== 0) { still = false; break; } }
+    if (still || !sway) {
+      ctx.drawImage(this.canopyCache, 0, 0);
+    } else {
+      let r0 = 0;
+      for (let r = 1; r <= rows; r++) {
+        if (r < rows && sway[r] === sway[r0]) continue;
+        const y0 = Math.round(this.grid.toPx(0, r0)[1] * dpr);
+        const y1 = r === rows ? H : Math.round(this.grid.toPx(0, r)[1] * dpr);
+        const dx = Math.round(this.grid.toPx(sway[r0], 0)[0] * dpr);
+        if (y1 > y0) ctx.drawImage(this.canopyCache, 0, y0, W, y1 - y0, dx, y0, W, y1 - y0);
+        r0 = r;
       }
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** Everything on the ground / water plane, drawn between the backdrop and the canopy so
+   *  the crown covers it: the path pile, ripple rings and floating petals. */
+  drawGround(petals: Petals, ripples: Ripples, pile: Pile, map: SceneMap, lm: LightMap): void {
+    if (this.view !== "scene") return;
+    this.syncPile(pile, map, lm);
+    const { ctx, dpr } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.pileCache, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.drawRipples(ripples, map);
+    this.drawFloats(petals, map);
+  }
+
+  /** Bring the pile cache up to date: only cells logged since the last read are redrawn.
+   *  Reads the Pile, never writes to it. */
+  private syncPile(pile: Pile, map: SceneMap, lm: LightMap): void {
+    const cx = this.pileCache.getContext("2d")!;
+    if (this.pileEpoch !== pile.epoch || pile.head - this.pileRead > PILE.logSize) {
+      cx.setTransform(1, 0, 0, 1, 0, 0);
+      cx.clearRect(0, 0, this.pileCache.width, this.pileCache.height);
+      this.prepare(cx);
+      for (let i = 0; i < pile.level.length; i++) if (pile.level[i] > 0) this.drawPileCell(cx, pile, map, lm, i);
+      this.pileEpoch = pile.epoch;
+      this.pileRead = pile.head;
+      return;
+    }
+    if (this.pileRead === pile.head) return;
+    this.prepare(cx);
+    for (; this.pileRead < pile.head; this.pileRead++) {
+      this.drawPileCell(cx, pile, map, lm, pile.log[this.pileRead % PILE.logSize]);
+    }
+  }
+
+  private prepare(cx: CanvasRenderingContext2D): void {
+    cx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    cx.font = this.font;
+    cx.textBaseline = "top";
+  }
+
+  private drawPileCell(cx: CanvasRenderingContext2D, pile: Pile, map: SceneMap, lm: LightMap, cell: number): void {
+    const { cellW, cellH } = this.grid;
+    const [px, py] = this.grid.toPx(cell % map.cols, Math.floor(cell / map.cols));
+    const lvl = pile.level[cell];
+    if (lvl === 0) { cx.clearRect(px, py, cellW, cellH); return; }
+    cx.fillStyle = BG;
+    cx.fillRect(px, py, cellW, cellH);
+    const rgb = mix(PILE_SHADE, PILE_LIT, lm.light[cell]);
+    cx.fillStyle = `rgb(${Math.round(rgb[0])},${Math.round(rgb[1])},${Math.round(rgb[2])})`;
+    cx.fillText(PILE_GLYPHS[lvl], px, py);
+  }
+
+  /** Ripple rings: water cells within each ripple's screen box whose ground point lies on
+   *  the ring, bucketed into a few brightness levels. */
+  private drawRipples(ripples: Ripples, map: SceneMap): void {
+    const { ctx, rippleCells, rippleN, box } = this;
+    rippleN.fill(0);
+    for (let k = 0; k < WATER.maxRipples; k++) {
+      if (!ripples.alive[k]) continue;
+      ripples.bounds(k, map.cols, map.rows, box);
+      for (let r = box[1]; r <= box[3]; r++) for (let c = box[0]; c <= box[2]; c++) {
+        const i = r * map.cols + c;
+        if (map.layer[i] !== Layer.Water) continue;
+        const z = map.depth[i];
+        const x = ((c + 0.5) / map.cols - SCENE.vp.u) * z;
+        const s = ripples.ringAt(k, x, z, map.cols, map.rows);
+        if (s <= 0) continue;
+        const lvl = Math.min(RIPPLE_LEVELS - 1, Math.floor(s * RIPPLE_LEVELS));
+        if (rippleN[lvl] >= RIPPLE_CAP) continue;
+        const o = (lvl * RIPPLE_CAP + rippleN[lvl]++) * 2;
+        rippleCells[o] = c;
+        rippleCells[o + 1] = r;
+      }
+    }
+    const { cellW, cellH } = this.grid;
+    for (let lvl = 0; lvl < RIPPLE_LEVELS; lvl++) {
+      if (rippleN[lvl] === 0) continue;
+      ctx.fillStyle = BG;
+      for (let k = 0; k < rippleN[lvl]; k++) {
+        const o = (lvl * RIPPLE_CAP + k) * 2;
+        const [px, py] = this.grid.toPx(rippleCells[o], rippleCells[o + 1]);
+        ctx.fillRect(px, py, cellW, cellH);
+      }
+      ctx.fillStyle = this.rippleColor[lvl];
+      for (let k = 0; k < rippleN[lvl]; k++) {
+        const o = (lvl * RIPPLE_CAP + k) * 2;
+        const c = rippleCells[o], r = rippleCells[o + 1];
+        const [px, py] = this.grid.toPx(c, r);
+        ctx.fillText(hash3(c, r, 3) < 0.5 ? "~" : "-", px, py);
+      }
+    }
+  }
+
+  /** Floating petals, by depth band: clear their cells, then one fillStyle per band. */
+  private drawFloats(petals: Petals, map: SceneMap): void {
+    if (petals.floatCount === 0) return;
+    const { ctx } = this;
+    const { cellW, cellH } = this.grid;
+    for (let L = 0; L < PETAL_LAYERS; L++) {
+      for (let pass = 0; pass < 2; pass++) {
+        ctx.fillStyle = pass === 0 ? BG : this.floatColor[L];
+        for (let p = 0; p < PETALS.max; p++) {
+          if (!petals.floating[p] || layerForDepth(petals.z[p]) !== L) continue;
+          const c = Math.floor(petals.x[p]), r = Math.floor(petals.y[p]);
+          if (!this.grid.inBounds(c, r) || occludes(map, r * map.cols + c, petals.z[p])) continue;
+          const [px, py] = this.grid.toPx(c, r);
+          if (pass === 0) ctx.fillRect(px, py, cellW, cellH);
+          else {
+            const g = FLOAT_GLYPHS[L];
+            ctx.fillText(g[petals.tone[p] % g.length], px, py);
+          }
+        }
+      }
+    }
   }
 
   /** Draw live petals over the blitted scene, one fillStyle per colour bucket.
@@ -283,7 +428,7 @@ export class Renderer {
     const max = PETALS.max;
     petalN.fill(0);
     for (let p = 0; p < max; p++) {
-      if (!petals.alive[p]) continue;
+      if (!petals.alive[p] || petals.floating[p]) continue;
       const c = Math.floor(petals.x[p]), r = Math.floor(petals.y[p]);
       if (!this.grid.inBounds(c, r) || occludes(map, r * map.cols + c, petals.z[p])) continue;
       const b = petals.layer[p] * PETALS.tones + petals.tone[p];

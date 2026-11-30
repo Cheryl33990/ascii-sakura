@@ -9,11 +9,17 @@
  * Stage 5: petals ride the wind (sampled per petal), sway harder in strong air, and
  * the canopy sheds far more in gusts or where the viewer drags wind through it.
  *
+ * Stage 6: where a petal lands decides what happens next — on water it floats away
+ * with the current (a raft petal) and starts a ripple, on the path it adds to the pile,
+ * anywhere else it is gone.
+ *
  * Units are cells (fractional col / row) and seconds. The pool is a fixed set of typed
  * arrays: nothing is allocated per step. Pure simulation — no canvas.
  */
 import { clamp, hash3, mulberry32 } from "./math";
+import type { Pile } from "./pile";
 import { Layer, SCENE, type SceneMap } from "./scene";
+import { WATER, cellToGround, projectGround, stepFloat, type Ripples } from "./water";
 
 export enum PetalLayer { Near = 0, Mid = 1, Far = 2 }
 export const PETAL_LAYERS = 3;
@@ -56,6 +62,12 @@ export interface WindSample {
   strength(): number;
 }
 
+/** Where landed petals go. Without one, petals simply vanish on landing (stage 4). */
+export interface Ground {
+  ripples: Ripples;
+  pile: Pile;
+}
+
 const CALM: WindSample = { uAt: () => 0, vAt: () => 0, strength: () => 0 };
 
 /** Which depth layer a z belongs to. */
@@ -86,7 +98,15 @@ export class Petals {
   readonly layer = new Uint8Array(PETALS.max);
   readonly tone = new Uint8Array(PETALS.max);
   readonly alive = new Uint8Array(PETALS.max);
+  /** 1 while the petal floats on the river; x/y then follow its world position (wx, z). */
+  readonly floating = new Uint8Array(PETALS.max);
+  readonly wx = new Float32Array(PETALS.max);
+  /** Time the petal landed on the water (oldest sinks first when there are too many). */
+  readonly landedAt = new Float32Array(PETALS.max);
   count = 0;
+  floatCount = 0;
+  private time = 0;
+  private tmp = new Float32Array(2);
   /** Total petals released since the last reset. */
   spawned = 0;
 
@@ -145,9 +165,10 @@ export class Petals {
     return 1 + PETALS.gustRelease * strength * strength;
   }
 
-  update(dt: number, wind: WindSample = CALM): void {
+  update(dt: number, wind: WindSample = CALM, ground?: Ground): void {
     const map = this.map;
     if (!map) return;
+    this.time += dt;
     const factor = Petals.releaseFactor(wind.strength());
     for (let L = 0; L < PETAL_LAYERS; L++) {
       if (this.emit[L].length === 0) continue;
@@ -162,6 +183,7 @@ export class Petals {
     const { drag, flutter, swayFollow, terminal, windTumble } = PETALS;
     for (let p = 0; p < PETALS.max; p++) {
       if (!this.alive[p]) continue;
+      if (this.floating[p]) { this.drift(p, dt, wind, map); continue; }
       const s = PETALS.speed[this.layer[p]];
       const wu = wind.uAt(this.x[p], this.y[p]);
       const wv = wind.vAt(this.x[p], this.y[p]);
@@ -174,8 +196,52 @@ export class Petals {
       this.vx[p] += (wu * s + sway - this.vx[p]) * clamp(swayFollow * dt, 0, 1);
       this.x[p] += this.vx[p] * dt;
       this.y[p] += this.vy[p] * dt;
-      if (this.y[p] >= this.ground[p] || this.x[p] < -2 || this.x[p] > map.cols + 2) this.kill(p);
+      if (this.x[p] < -2 || this.x[p] > map.cols + 2) this.kill(p);
+      else if (this.y[p] >= this.ground[p]) this.land(p, map, ground);
     }
+  }
+
+  /** The petal reached the ground row for its depth: float, pile up or vanish. */
+  private land(p: number, map: SceneMap, ground?: Ground): void {
+    const c = Math.floor(this.x[p]);
+    const r = Math.min(map.rows - 1, Math.floor(this.y[p]));
+    if (!ground || c < 0 || c >= map.cols) { this.kill(p); return; }
+    const cell = r * map.cols + c;
+    const L = map.layer[cell];
+    if (L === Layer.Water) {
+      cellToGround(map, cell, this.tmp);
+      if (this.floatCount >= WATER.maxFloat) this.sinkOldest();
+      this.floating[p] = 1;
+      this.floatCount++;
+      this.wx[p] = this.tmp[0];
+      this.z[p] = this.tmp[1];
+      this.landedAt[p] = this.time;
+      this.vx[p] = 0;
+      this.vy[p] = 0;
+      ground.ripples.add(this.tmp[0], this.tmp[1]);
+      return;
+    }
+    if (L === Layer.Path) ground.pile.add(cell);
+    this.kill(p);
+  }
+
+  /** Carry a floating petal with the current; it leaves once it floats off screen. */
+  private drift(p: number, dt: number, wind: WindSample, map: SceneMap): void {
+    const ok = stepFloat(this.wx[p], this.z[p], dt, this.time, wind.uAt(this.x[p], this.y[p]), map.cols, this.seed, this.tmp);
+    this.wx[p] = this.tmp[0];
+    this.z[p] = this.tmp[1];
+    projectGround(this.tmp[0], this.tmp[1], map.cols, map.rows, this.tmp);
+    this.x[p] = this.tmp[0];
+    this.y[p] = this.tmp[1];
+    if (!ok || this.y[p] >= map.rows || this.x[p] < 0 || this.x[p] >= map.cols) this.kill(p);
+  }
+
+  private sinkOldest(): void {
+    let oldest = -1;
+    for (let k = 0; k < PETALS.max; k++) {
+      if (this.floating[k] && (oldest < 0 || this.landedAt[k] < this.landedAt[oldest])) oldest = k;
+    }
+    if (oldest >= 0) this.kill(oldest);
   }
 
   /** Weighted random emitter cell of a layer. */
@@ -211,7 +277,14 @@ export class Petals {
     if (this.freeTop === 0) this.dragAcc = 0;
   }
 
-  private spawnAt(cell: number, map: SceneMap): void {
+  /** Release one petal from a canopy cell now. Returns its slot, or −1 if the pool is full
+   *  or there is no scene yet. Must be called from the simulation step (or tests). */
+  releaseAt(cell: number): number {
+    if (!this.map || this.freeTop === 0) return -1;
+    return this.spawnAt(cell, this.map);
+  }
+
+  private spawnAt(cell: number, map: SceneMap): number {
     const p = this.free[--this.freeTop];
     const z = map.depth[cell];
     const L = layerForDepth(z);
@@ -230,9 +303,11 @@ export class Petals {
     this.alive[p] = 1;
     this.count++;
     this.spawned++;
+    return p;
   }
 
   private kill(p: number): void {
+    if (this.floating[p]) { this.floating[p] = 0; this.floatCount--; }
     this.alive[p] = 0;
     this.free[this.freeTop++] = p;
     this.count--;
@@ -240,7 +315,10 @@ export class Petals {
 
   private clear(): void {
     this.alive.fill(0);
+    this.floating.fill(0);
     this.count = 0;
+    this.floatCount = 0;
+    this.time = 0;
     this.spawned = 0;
     this.dragAcc = 0;
     this.spawnAcc.fill(0);
