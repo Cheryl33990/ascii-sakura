@@ -59,22 +59,34 @@ const CANOPY_SAMPLES = 10;
 
 /** Canopy density at a world point; clusters come from fBm in world space,
  *  so blossoms shrink naturally with distance. */
-function canopyDensity(x: number, z: number, h: number, hRange: readonly [number, number], seed: number): number {
+/** Raw (un-thresholded) canopy field; smooth everywhere, so its gradient gives a surface normal. */
+export function canopyField(x: number, z: number, h: number, hRange: readonly [number, number], seed: number): number {
   const n = fbm(z * 3.0 + x * 1.5, h * 2.6 + x * 0.6, seed, 5);
   const [h0, h1] = hRange;
   const t = (h - h0) / (h1 - h0);
   // Thin out at the bottom and top of the crown so the silhouette is ragged, not boxy.
   const edge = smoothstep(0, 0.18, t) * (1 - smoothstep(0.75, 1, t));
-  return smoothstep(0.5, 0.74, n * (0.55 + 0.55 * edge));
+  return n * (0.55 + 0.55 * edge);
 }
 
-/** Sample a canopy volume along the cell's view ray; return the nearest dense hit. */
-function sampleCanopy(
+export function canopyDensity(x: number, z: number, h: number, hRange: readonly [number, number], seed: number): number {
+  return smoothstep(0.5, 0.74, canopyField(x, z, h, hRange, seed));
+}
+
+/** Canopy volume (lateral and height range) covering screen column u. */
+export function canopySide(u: number): { x: readonly [number, number]; h: readonly [number, number] } {
+  return u < SCENE.vp.u ? SCENE.leftCanopy : SCENE.rightCanopy;
+}
+
+/** Sample a canopy volume along the cell's view ray; return the nearest dense hit.
+ *  `eye` is the camera height; pass -SCENE.eye with a mirrored v to trace a water reflection. */
+export function sampleCanopy(
   u: number, v: number,
   xr: readonly [number, number], hr: readonly [number, number],
   seed: number,
+  eye: number = SCENE.eye,
 ): { density: number; z: number } {
-  const { vp, eye, nearZ } = SCENE;
+  const { vp, nearZ } = SCENE;
   let best = 0, bestZ = Infinity;
   for (let i = 0; i < CANOPY_SAMPLES; i++) {
     const x = xr[0] + ((i + 0.5) / CANOPY_SAMPLES) * (xr[1] - xr[0]);
@@ -91,8 +103,8 @@ function sampleCanopy(
   return { density: best, z: bestZ };
 }
 
-function trunkAt(u: number, v: number, x: number): number | null {
-  const { vp, eye, trunkHeight, trunkWidth, trunkSpacing, firstTrunkZ, farZ } = SCENE;
+export function trunkAt(u: number, v: number, x: number, eye: number = SCENE.eye): number | null {
+  const { vp, trunkHeight, trunkWidth, trunkSpacing, firstTrunkZ, farZ } = SCENE;
   for (let z = firstTrunkZ; z < farZ * 0.5; z += trunkSpacing) {
     const cu = vp.u + x / z;
     if (Math.abs(u - cu) > (trunkWidth * 0.5) / z) continue;
@@ -107,7 +119,7 @@ export function buildScene(cols: number, rows: number, seed = 1): SceneMap {
   const layer = new Uint8Array(n);
   const value = new Float32Array(n);
   const depth = new Float32Array(n);
-  const { vp, eye, river, stone, path, leftCanopy, rightCanopy, farZ } = SCENE;
+  const { vp, eye, river, stone, path, farZ } = SCENE;
 
   for (let r = 0; r < rows; r++) {
     const v = (r + 0.5) / rows;
@@ -116,7 +128,7 @@ export function buildScene(cols: number, rows: number, seed = 1): SceneMap {
       const i = r * cols + c;
 
       // 1. Canopy occludes everything behind it.
-      const side = u < vp.u ? leftCanopy : rightCanopy;
+      const side = canopySide(u);
       const can = sampleCanopy(u, v, side.x, side.h, seed);
       if (can.density > 0.35) {
         layer[i] = Layer.Canopy; value[i] = can.density; depth[i] = can.z;

@@ -4,6 +4,7 @@
  */
 import { Grid, type GridSpec, DEFAULT_GRID } from "./grid";
 import { Renderer, type View } from "./renderer";
+import { buildLighting, type LightMap } from "./light";
 import { buildScene, layerCounts, type SceneMap } from "./scene";
 
 export interface EngineOptions {
@@ -20,6 +21,7 @@ export class SakuraEngine {
   readonly grid: Grid;
   readonly renderer: Renderer;
   scene!: SceneMap;
+  lighting!: LightMap;
   private readonly seed: number;
   private time = 0;
   private acc = 0;
@@ -70,7 +72,8 @@ export class SakuraEngine {
     this.renderer.resize(w, h);
     const t0 = performance.now();
     this.scene = buildScene(this.grid.cols, this.grid.rows, this.seed);
-    this.renderer.bakeScene(this.scene);
+    this.lighting = buildLighting(this.scene, this.seed);
+    this.renderer.bakeScene(this.scene, this.lighting);
     this.bakeMs = performance.now() - t0;
   }
 

@@ -1,17 +1,18 @@
 /**
  * Draws the scene to a canvas.
  *
- * The static scene (stage 2) is rasterised once per resize into an offscreen
+ * The static scene (stages 2–3: composition + baked lighting) is rasterised once per resize into an offscreen
  * canvas and blitted every frame; dynamic layers (petals, wind, ripples) will
  * draw on top of it. Cells are bucketed by quantised colour so each colour
  * sets fillStyle once.
  */
 import { Grid } from "./grid";
-import { hash3, lerp, smoothstep } from "./math";
+import { clamp, hash3, lerp, smoothstep } from "./math";
+import type { LightMap } from "./light";
 import { Layer, type SceneMap } from "./scene";
 
 export type RGB = [number, number, number];
-export type View = "scene" | "layers";
+export type View = "scene" | "layers" | "light";
 
 const BG = "#0b0a10";
 const HAZE: RGB = [196, 210, 228];
@@ -21,6 +22,27 @@ const LAYER_DEBUG: RGB[] = [
   [110, 160, 230], [255, 150, 190], [140, 100, 80], [80, 170, 80],
   [60, 110, 220], [160, 160, 160], [240, 220, 200],
 ];
+
+// Canopy: a three-stop ramp that stays rose-pink in the shade instead of going grey.
+const CANOPY_SHADOW: RGB = [150, 70, 118];
+const CANOPY_MID: RGB = [214, 112, 158];
+const CANOPY_LIT: RGB = [255, 228, 238];
+// Petal path: sunlit petals vs petals in dappled shade (dusty mauve).
+const PATH_DIM: RGB = [200, 150, 175];
+const PATH_BRIGHT: RGB = [255, 232, 240];
+const PATH_SHADOW: RGB = [150, 95, 125];
+const PATH_SHADOW_MIX = 0.8;
+const PATH_SHADOW_THIN = 0.35; // extra sparseness in full shade
+// Sky gradient (zenith → horizon), shared by the sky and its reflection.
+const SKY_ZENITH: RGB = [96, 150, 215];
+const SKY_HORIZON: RGB = [180, 210, 238];
+const TRUNK: RGB = [120, 92, 90];
+// Water: base colour ramp, and how much of the mirror image shows (near → far).
+const WATER_DEEP: RGB = [58, 112, 180];
+const WATER_LIGHT: RGB = [156, 208, 246];
+const REFL_DIM = 0.92; // reflections are a little darker than the source
+const FRESNEL_NEAR = 0.62;
+const FRESNEL_FAR = 0.95;
 
 /** Glyph ramp from sparse to dense, shared by canopy and path. */
 export const RAMP = [" ", ".", ":", "-", "=", "+", "*", "%", "#", "@"] as const;
@@ -32,10 +54,20 @@ export function glyphFor(brightness: number): string {
 
 const pick = <T>(arr: readonly T[], t: number): T => arr[Math.min(arr.length - 1, Math.floor(t * arr.length))];
 const mix = (a: RGB, b: RGB, t: number): RGB => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const scale = (a: RGB, k: number): RGB => [a[0] * k, a[1] * k, a[2] * k];
+
+/** Canopy colour for a light level 0..1 (and cluster density); always pink. */
+export function canopyColor(light: number, density: number): RGB {
+  const t = clamp(light * 0.8 + density * 0.2, 0, 1);
+  return t < 0.5 ? mix(CANOPY_SHADOW, CANOPY_MID, t * 2) : mix(CANOPY_MID, CANOPY_LIT, (t - 0.5) * 2);
+}
+
+const skyColor = (zenith: number): RGB => mix(SKY_ZENITH, SKY_HORIZON, 1 - zenith);
 
 /** Decide glyph + colour for one cell. Returns null for an empty cell. */
-export function shadeCell(map: SceneMap, i: number, c: number, r: number): { ch: string; rgb: RGB } | null {
+export function shadeCell(map: SceneMap, lm: LightMap, i: number, c: number, r: number): { ch: string; rgb: RGB } | null {
   const L = map.layer[i];
+  const lt = lm.light[i];
   const val = map.value[i];
   const z = map.depth[i];
   const rnd = hash3(c, r, 99);
@@ -47,18 +79,18 @@ export function shadeCell(map: SceneMap, i: number, c: number, r: number): { ch:
       // Daylight sky: a soft dither of light-blue strokes, brighter toward the horizon.
       if (rnd > 0.45 + 0.25 * (1 - val)) return null;
       ch = pick(["·", "-", "~", "."], hash3(c, r, 5));
-      rgb = mix([96, 150, 215], [180, 210, 238], 1 - val);
+      rgb = skyColor(val);
       return { ch, rgb };
     }
     case Layer.Canopy: {
-      // Petal clusters: dense glyphs at the core, airy at the fringes.
-      ch = glyphFor(0.15 + val * 0.8 + (rnd - 0.5) * 0.15);
-      rgb = mix([214, 112, 158], [255, 222, 234], smoothstep(0.15, 0.95, val));
+      // Petal clusters: sunlit, dense faces get heavy glyphs; shaded undersides go airy.
+      ch = glyphFor(0.08 + val * 0.45 + lt * 0.45 + (rnd - 0.5) * 0.12);
+      rgb = canopyColor(lt, val);
       break;
     }
     case Layer.Trunk: {
       ch = rnd < 0.7 ? "|" : rnd < 0.85 ? "(" : ")";
-      rgb = [120, 92, 90];
+      rgb = TRUNK;
       break;
     }
     case Layer.Grass: {
@@ -71,7 +103,10 @@ export function shadeCell(map: SceneMap, i: number, c: number, r: number): { ch:
     case Layer.Water: {
       if (val < 0.35 && rnd < 0.5) return null; // dark gaps read as depth
       ch = val > 0.62 ? "≈" : rnd < 0.6 ? "~" : "-";
-      rgb = mix([58, 112, 180], [156, 208, 246], smoothstep(0.3, 0.8, val));
+      const base = mix(WATER_DEEP, WATER_LIGHT, smoothstep(0.3, 0.8, val));
+      let refl = mix(skyColor(lm.reflSky[i]), canopyColor(lm.reflLight[i], 0.6), lm.reflCanopy[i]);
+      refl = scale(mix(refl, TRUNK, lm.reflTrunk[i]), REFL_DIM);
+      rgb = mix(base, refl, lerp(FRESNEL_NEAR, FRESNEL_FAR, smoothstep(1, 12, z)));
       break;
     }
     case Layer.Stone: {
@@ -80,9 +115,11 @@ export function shadeCell(map: SceneMap, i: number, c: number, r: number): { ch:
       break;
     }
     case Layer.Path: {
-      if (val < 0.08) return null;
-      ch = pick([".", ",", ":", "·", "o", "*"], val * 0.7 + rnd * 0.3);
-      rgb = mix([200, 150, 175], [255, 232, 240], val);
+      // Dappled shade: petals there are darker and sparser.
+      const shade = 1 - lt;
+      if (val < 0.08 + shade * PATH_SHADOW_THIN) return null;
+      ch = pick([".", ",", ":", "·", "o", "*"], (val * 0.7 + rnd * 0.3) * (0.5 + 0.5 * lt));
+      rgb = mix(mix(PATH_DIM, PATH_BRIGHT, val), PATH_SHADOW, shade * PATH_SHADOW_MIX);
       break;
     }
     default:
@@ -92,6 +129,17 @@ export function shadeCell(map: SceneMap, i: number, c: number, r: number): { ch:
   // Aerial perspective: distant things fade toward the haze colour.
   const haze = smoothstep(3, 18, z) * 0.75;
   return { ch, rgb: mix(rgb, HAZE, haze) };
+}
+
+/** ?view=light: grey = sunlight (canopy, path); water shows reflected canopy (pink) vs sky (blue). */
+function lightDebugCell(map: SceneMap, lm: LightMap, i: number): { ch: string; rgb: RGB } {
+  const L = map.layer[i];
+  if (L === Layer.Canopy || L === Layer.Path) {
+    const g = 30 + 225 * lm.light[i];
+    return { ch: "█", rgb: [g, g, g] };
+  }
+  if (L === Layer.Water) return { ch: "█", rgb: mix([40, 80, 200], [255, 120, 180], lm.reflCanopy[i]) };
+  return { ch: "█", rgb: [20, 20, 24] };
 }
 
 export class Renderer {
@@ -120,7 +168,7 @@ export class Renderer {
   }
 
   /** Rasterise the static scene once into the offscreen cache. */
-  bakeScene(map: SceneMap): void {
+  bakeScene(map: SceneMap, lm: LightMap): void {
     const cx = this.cache.getContext("2d")!;
     cx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     cx.fillStyle = BG;
@@ -139,7 +187,8 @@ export class Renderer {
         const i = r * map.cols + c;
         let cell: { ch: string; rgb: RGB } | null;
         if (this.view === "layers") cell = { ch: "█", rgb: LAYER_DEBUG[map.layer[i]] };
-        else cell = shadeCell(map, i, c, r);
+        else if (this.view === "light") cell = lightDebugCell(map, lm, i);
+        else cell = shadeCell(map, lm, i, c, r);
         if (!cell) continue;
         const key = `rgb(${cell.rgb.map((x) => Math.round(x / Q) * Q).join(",")})`;
         let g = glyphIdx.get(cell.ch);
