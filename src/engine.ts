@@ -5,6 +5,7 @@
 import { Grid, type GridSpec, DEFAULT_GRID } from "./grid";
 import { Renderer, type View } from "./renderer";
 import { buildLighting, type LightMap } from "./light";
+import { PETALS, Petals } from "./petals";
 import { buildScene, layerCounts, type SceneMap } from "./scene";
 
 export interface EngineOptions {
@@ -22,6 +23,7 @@ export class SakuraEngine {
   readonly renderer: Renderer;
   scene!: SceneMap;
   lighting!: LightMap;
+  readonly petals: Petals;
   private readonly seed: number;
   private time = 0;
   private acc = 0;
@@ -39,6 +41,7 @@ export class SakuraEngine {
     this.renderer = new Renderer(canvas, this.grid, opts.view ?? "scene");
     this.seed = opts.seed ?? 1;
     this.debug = opts.debug ?? false;
+    this.petals = new Petals(this.seed);
     this.resize();
     window.addEventListener("resize", this.onResize);
   }
@@ -75,21 +78,25 @@ export class SakuraEngine {
     this.lighting = buildLighting(this.scene, this.seed);
     this.renderer.bakeScene(this.scene, this.lighting);
     this.bakeMs = performance.now() - t0;
+    this.petals.reset(this.scene, this.lighting.light);
   }
 
   private update(dt: number): void {
     this.time += dt;
-    // Stage 4+: petals.update(dt), wind.update(dt) go here.
+    this.petals.update(dt);
+    // Stage 5+: wind.update(dt) goes here.
   }
 
   private render(): void {
     this.renderer.draw();
+    this.renderer.drawPetals(this.petals, this.scene);
     if (this.debug) {
       const counts = layerCounts(this.scene);
       this.renderer.drawDebug([
         `fps    ${this.fps.toFixed(0)}`,
         `grid   ${this.grid.cols} x ${this.grid.rows}`,
         `bake   ${this.bakeMs.toFixed(0)} ms`,
+        `petals ${this.petals.count}/${PETALS.max}`,
         ...Object.entries(counts).map(([k, n]) => `${k.padEnd(6)} ${n}`),
       ]);
     }

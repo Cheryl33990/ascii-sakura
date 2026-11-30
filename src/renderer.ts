@@ -9,6 +9,7 @@
 import { Grid } from "./grid";
 import { clamp, hash3, lerp, smoothstep } from "./math";
 import type { LightMap } from "./light";
+import { PETALS, PETAL_LAYERS, occludes, type Petals } from "./petals";
 import { Layer, type SceneMap } from "./scene";
 
 export type RGB = [number, number, number];
@@ -43,6 +44,21 @@ const WATER_LIGHT: RGB = [156, 208, 246];
 const REFL_DIM = 0.92; // reflections are a little darker than the source
 const FRESNEL_NEAR = 0.62;
 const FRESNEL_FAR = 0.95;
+
+// Falling petals: per layer, a few tones. Near petals are near-white so they read against the
+// pink canopy; far ones are pale and drift toward the haze.
+const PETAL_TONES: readonly RGB[][] = [
+  [[255, 244, 248], [255, 220, 232], [255, 204, 222]],
+  [[248, 214, 228], [240, 196, 216], [250, 228, 236]],
+  [[222, 206, 222], [212, 198, 216], [230, 218, 230]],
+];
+/** Tumble glyphs per layer: heavy glyphs read as big petals, dots as distant ones. */
+const PETAL_GLYPHS: readonly string[][] = [
+  ["*", "%", "@", "o"],
+  ["+", "~", ",", "+"],
+  [".", "'", "`", "."],
+];
+const PETAL_BUCKETS = PETAL_LAYERS * PETALS.tones;
 
 /** Glyph ramp from sparse to dense, shared by canopy and path. */
 export const RAMP = [" ", ".", ":", "-", "=", "+", "*", "%", "#", "@"] as const;
@@ -147,6 +163,10 @@ export class Renderer {
   private dpr = 1;
   private cache: HTMLCanvasElement = document.createElement("canvas");
   private font = "";
+  // Per-frame petal buckets, allocated once: bucket b holds petal ids in [b*max, b*max + n).
+  private petalIds = new Int32Array(PETAL_BUCKETS * PETALS.max);
+  private petalN = new Int32Array(PETAL_BUCKETS);
+  private petalColor = PETAL_TONES.flat().map((c) => `rgb(${c.map(Math.round).join(",")})`);
 
   constructor(private canvas: HTMLCanvasElement, private grid: Grid, private view: View = "scene") {
     const ctx = canvas.getContext("2d");
@@ -210,6 +230,44 @@ export class Renderer {
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.drawImage(this.cache, 0, 0);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  /** Draw live petals over the blitted scene, one fillStyle per colour bucket.
+   *  A petal is hidden where the scene cell is nearer than the petal. */
+  drawPetals(petals: Petals, map: SceneMap): void {
+    if (this.view !== "scene") return;
+    const { ctx, petalIds, petalN } = this;
+    const max = PETALS.max;
+    petalN.fill(0);
+    for (let p = 0; p < max; p++) {
+      if (!petals.alive[p]) continue;
+      const c = Math.floor(petals.x[p]), r = Math.floor(petals.y[p]);
+      if (!this.grid.inBounds(c, r) || occludes(map, r * map.cols + c, petals.z[p])) continue;
+      const b = petals.layer[p] * PETALS.tones + petals.tone[p];
+      petalIds[b * max + petalN[b]++] = p;
+    }
+    // Clear the scene glyph under each petal so the two characters don't overprint.
+    const { cellW, cellH } = this.grid;
+    ctx.fillStyle = BG;
+    for (let b = 0; b < PETAL_BUCKETS; b++) {
+      for (let k = 0; k < petalN[b]; k++) {
+        const p = petalIds[b * max + k];
+        const [px, py] = this.grid.toPx(Math.floor(petals.x[p]), Math.floor(petals.y[p]));
+        ctx.fillRect(px, py, cellW, cellH);
+      }
+    }
+    const quarter = Math.PI / 2;
+    for (let b = 0; b < PETAL_BUCKETS; b++) {
+      if (petalN[b] === 0) continue;
+      ctx.fillStyle = this.petalColor[b];
+      for (let k = 0; k < petalN[b]; k++) {
+        const p = petalIds[b * max + k];
+        const glyphs = PETAL_GLYPHS[petals.layer[p]];
+        const g = glyphs[((Math.floor(petals.theta[p] / quarter) % glyphs.length) + glyphs.length) % glyphs.length];
+        const [px, py] = this.grid.toPx(Math.floor(petals.x[p]), Math.floor(petals.y[p]));
+        ctx.fillText(g, px, py);
+      }
+    }
   }
 
   drawDebug(lines: string[]): void {
