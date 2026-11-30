@@ -1,6 +1,10 @@
 # ascii-sakura
 
+[![CI](https://github.com/Cheryl33990/ascii-sakura/actions/workflows/ci.yml/badge.svg)](https://github.com/Cheryl33990/ascii-sakura/actions/workflows/ci.yml)
+
 **English** | [繁體中文](README.zh-TW.md)
+
+**▶ Live demo: [cheryl33990.github.io/ascii-sakura](https://cheryl33990.github.io/ascii-sakura/)** — also [night](https://cheryl33990.github.io/ascii-sakura/night), [paper](https://cheryl33990.github.io/ascii-sakura/paper) and [blueprint](https://cheryl33990.github.io/ascii-sakura/blueprint)
 
 A cherry-blossom canal in full *sakura fubuki*, drawn entirely in ASCII characters on a canvas. Petals drift down from the trees, get swept up by gusts, float away on the river, and slowly pile up along the path.
 
