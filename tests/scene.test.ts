@@ -49,3 +49,16 @@ describe("buildScene", () => {
     expect(zNear).toBeLessThan(zFar);
   });
 });
+
+describe("buildScene without canopy (sway backdrop)", () => {
+  const cols = 160, rows = 50;
+  const full = buildScene(cols, rows, 1);
+  const behind = buildScene(cols, rows, 1, { canopy: false });
+
+  it("has no canopy and matches the full scene wherever the canopy wasn't", () => {
+    for (let i = 0; i < full.layer.length; i++) {
+      expect(behind.layer[i]).not.toBe(Layer.Canopy);
+      if (full.layer[i] !== Layer.Canopy) expect(behind.layer[i]).toBe(full.layer[i]);
+    }
+  });
+});

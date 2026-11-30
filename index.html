@@ -2,15 +2,61 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover: draw under the notch / home bar; chrome keeps clear via safe-area insets. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0a10" />
     <title>ascii-sakura</title>
     <style>
-      html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; }
-      canvas { display: block; width: 100vw; height: 100vh; }
+      :root {
+        --safe-t: env(safe-area-inset-top, 0px);
+        --safe-r: env(safe-area-inset-right, 0px);
+        --safe-b: env(safe-area-inset-bottom, 0px);
+        --safe-l: env(safe-area-inset-left, 0px);
+      }
+      html, body { margin: 0; height: 100%; background: #0b0a10; overflow: hidden; overscroll-behavior: none; }
+      /* dvh follows the visible viewport as mobile browser bars come and go. */
+      canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+      /* Page chrome: theme routes + hints. Colour comes from the theme (--ui, --bg). */
+      nav {
+        position: fixed; top: calc(12px + var(--safe-t)); right: calc(16px + var(--safe-r));
+        display: flex; gap: 14px; align-items: baseline;
+        padding: 6px 10px; border-radius: 4px;
+        font: 600 12px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        color: var(--ui, #ecd6e2); background: color-mix(in srgb, var(--bg, #0b0a10) 70%, transparent);
+        opacity: 0.55; transition: opacity 0.3s;
+        -webkit-tap-highlight-color: transparent;
+      }
+      nav:hover, nav:focus-within { opacity: 1; }
+      nav a { color: inherit; text-decoration: none; padding-bottom: 2px; border-bottom: 1px solid transparent; }
+      nav a:hover, nav a:focus-visible { border-bottom-color: currentColor; outline: none; }
+      nav a[aria-current="page"] { border-bottom-color: currentColor; }
+      nav .hint { opacity: 0.7; font-weight: 400; }
+      nav .touch { display: none; }
+      /* Touch screens: no keyboard, so only the drag hint; bigger tap targets, steadier contrast. */
+      @media (pointer: coarse) {
+        nav { opacity: 0.8; gap: 4px; padding: 2px 4px; }
+        nav a { padding: 10px 8px; border-bottom: none; }
+        nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 4px; }
+        nav .keys { display: none; }
+        nav .touch { display: inline; padding: 0 6px; }
+      }
+      @media (max-width: 480px) { nav .hint { display: none; } }
+      /* Probe the safe-area insets so the canvas caption can avoid them too (read in main.ts). */
+      #safe { position: fixed; visibility: hidden; pointer-events: none;
+        padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
     </style>
   </head>
   <body>
     <canvas id="stage"></canvas>
+    <nav aria-label="場景">
+      <a href="/" data-theme="day">白天</a>
+      <a href="/night" data-theme="night">夜櫻</a>
+      <a href="/paper" data-theme="paper">紙張</a>
+      <a href="/blueprint" data-blueprint>藍圖</a>
+      <span class="hint keys">T 切換 · B 藍圖 · 拖曳吹風</span>
+      <span class="hint touch">拖曳吹風</span>
+    </nav>
+    <div id="safe" aria-hidden="true"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

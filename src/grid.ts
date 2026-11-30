@@ -51,6 +51,12 @@ export class Grid {
     return [Math.floor(x / this.cellW), Math.floor(y / this.cellH)];
   }
 
+  /** CSS pixel -> fractional cell position (no flooring), e.g. for pointer velocity. */
+  toCellExact(x: number, y: number, out: Float32Array): void {
+    out[0] = x / this.cellW;
+    out[1] = y / this.cellH;
+  }
+
   /** Cell -> CSS pixel of the cell's top-left corner. */
   toPx(col: number, row: number): [number, number] {
     return [col * this.cellW, row * this.cellH];
