@@ -78,6 +78,34 @@ These are earlier measurements, kept as recorded. The conditions on record: nigh
 | Frame rate | Kept pace with the 160 Hz display (160 fps) |
 | Lighting and canvas bake time | 62 ms (target: under 150 ms) |
 
+### Re-measured on 2026-11-30
+
+One run of the steps below, on a production build (`npx vite preview`) at `/night?debug`:
+
+- Chrome 156 (the Claude desktop app's built-in browser), 16-thread CPU, frames about every 6.2 ms (~160 Hz)
+- 1920×1080 CSS pixels at DPR 1.5, so the canvas is 2880×1620. The size was **emulated** in the browser pane, not a real 1920×1080 window
+- No cross-origin isolation, so `performance.now()` rounds to about 0.1 ms
+
+| Work per frame (30 s, after a 10 s warm-up) | Frames | Mean | p99 | Max |
+|---|---|---|---|---|
+| Idle (no input) | 4,790 (~160 fps) | 1.46 ms | 2.40 ms | 3.30 ms |
+| Dragging (simulated) | 4,784 | 1.40 ms | 2.70 ms | 3.30 ms |
+
+| Lighting and canvas bake time (one reading each) | `bake` |
+|---|---|
+| After page load (night) | 56 ms |
+| After a resize back to 1920×1080 (night) | 56 ms |
+| `T` to paper / night / day | 56 / 52 / 66 ms |
+| After a resize back to 1920×1080 (day) | 82 ms |
+
+For that last resize, the whole task it caused took about 94 ms, against a `bake` of 82 ms. This was measured with a `PerformanceObserver` watching for long tasks, not the Performance panel.
+
+Limits of this run:
+
+- The drags were pointer events sent from JavaScript, not a real mouse. Under the emulated size their coordinates came out divided by the DPR, so the sweep covered roughly the left 60% of the canvas.
+- One screenshot was taken during each 30 s sample, which may add a little noise.
+- Each scenario was sampled once and each bake was read once, which is not enough to tell small differences from noise.
+
 ### What the numbers in `?debug` measure
 
 Timing lives in `src/engine.ts`.
