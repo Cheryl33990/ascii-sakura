@@ -7,7 +7,6 @@
  * reads the result, so rendering never drives the reveal.
  */
 import { Layer } from "./scene";
-import type { RGB } from "./theme";
 
 export enum Look { Blueprint = 0, Flat = 1, Lit = 2 }
 
@@ -43,13 +42,9 @@ export const BLUEPRINT = {
   intro: 1.5, // s of pure line drawing before the first step
   step: 2.0, // s per step
   sweep: 1.2, // s of each step spent sweeping far → near (the rest holds)
-  bg: [14, 34, 66] as RGB,
-  grid: [34, 70, 112] as RGB, // faint construction grid
   gridCell: [8, 4] as const, // grid mark every n cols / rows
-  outline: [150, 220, 245] as RGB,
-  fill: [70, 130, 175] as RGB, // sparse interior hatching
   fillChance: 0.18,
-  label: [180, 230, 250] as RGB,
+  // Colours: BLUEPRINT_COLORS in theme.ts.
 };
 
 export interface BlueprintState {

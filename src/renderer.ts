@@ -13,17 +13,18 @@ import { PETALS, PETAL_LAYERS, layerForDepth, occludes, type Petals } from "./pe
 import { PILE, type Pile } from "./pile";
 import { Layer, SCENE, colToU, type SceneMap } from "./scene";
 import { WATER, type Ripples } from "./water";
-import { DAY, css, type RGB, type Theme } from "./theme";
+import { BLUEPRINT_COLORS, DAY, DEBUG_COLORS, css, cssAlpha, type RGB, type Theme } from "./theme";
 import { BLUEPRINT, BLUEPRINT_STEPS, Look, type BlueprintState } from "./blueprint";
 
 export type { RGB } from "./theme";
 export type View = "scene" | "layers" | "light";
 
 /** Flat colours for the ?view=layers debug view. */
-const LAYER_DEBUG: RGB[] = [
-  [110, 160, 230], [255, 150, 190], [140, 100, 80], [80, 170, 80],
-  [60, 110, 220], [160, 160, 160], [240, 220, 200],
-];
+// CSS strings built once, not per frame.
+const LABEL_BG = cssAlpha(BLUEPRINT_COLORS.labelBg, BLUEPRINT_COLORS.labelBgAlpha);
+const LABEL_FG = css(BLUEPRINT_COLORS.label);
+const OVERLAY_BG = cssAlpha(DEBUG_COLORS.overlayBg, DEBUG_COLORS.overlayBgAlpha);
+const OVERLAY_FG = css(DEBUG_COLORS.overlayText);
 
 const PATH_SHADOW_MIX = 0.8;
 const PATH_SHADOW_THIN = 0.35; // extra sparseness in full shade
@@ -150,11 +151,12 @@ export function shadeCell(
 function lightDebugCell(map: SceneMap, lm: LightMap, i: number): { ch: string; rgb: RGB } {
   const L = map.layer[i];
   if (L === Layer.Canopy || L === Layer.Path) {
-    const g = 30 + 225 * lm.light[i];
+    const [lo, hi] = DEBUG_COLORS.lightGrey;
+    const g = lo + (hi - lo) * lm.light[i];
     return { ch: "█", rgb: [g, g, g] };
   }
-  if (L === Layer.Water) return { ch: "█", rgb: mix([40, 80, 200], [255, 120, 180], lm.reflCanopy[i]) };
-  return { ch: "█", rgb: [20, 20, 24] };
+  if (L === Layer.Water) return { ch: "█", rgb: mix(DEBUG_COLORS.lightWater[0], DEBUG_COLORS.lightWater[1], lm.reflCanopy[i]) };
+  return { ch: "█", rgb: DEBUG_COLORS.lightOther };
 }
 
 export class Renderer {
@@ -256,7 +258,7 @@ export class Renderer {
     this.split = this.view === "scene" && behind !== undefined;
     const bg = this.split ? behind! : { map, lm };
     this.rasterize(this.cache, true, bg.map, (i, c, r) => {
-      if (this.view === "layers") return { ch: "█", rgb: LAYER_DEBUG[bg.map.layer[i]] };
+      if (this.view === "layers") return { ch: "█", rgb: DEBUG_COLORS.layers[bg.map.layer[i]] };
       if (this.view === "light") return lightDebugCell(bg.map, bg.lm, i);
       return shadeCell(bg.map, bg.lm, i, c, r, this.theme);
     });
@@ -300,13 +302,13 @@ export class Renderer {
       const dh = (c > 0 && map.layer[i - 1] !== L) || (c < cols - 1 && map.layer[i + 1] !== L);
       if (dv || dh) {
         bp.glyph[i] = glyphOf(dv && dh ? "+" : dv ? "-" : "|");
-        bp.color[i] = colorOf(BLUEPRINT.outline);
+        bp.color[i] = colorOf(BLUEPRINT_COLORS.outline);
       } else if (L !== Layer.Sky && hash3(c, r, 41) < BLUEPRINT.fillChance) {
         bp.glyph[i] = glyphOf(BLUEPRINT_HATCH[L] ?? ".");
-        bp.color[i] = colorOf(BLUEPRINT.fill);
+        bp.color[i] = colorOf(BLUEPRINT_COLORS.fill);
       } else if (c % gc === 0 && r % gr === 0) {
         bp.glyph[i] = glyphOf("+");
-        bp.color[i] = colorOf(BLUEPRINT.grid);
+        bp.color[i] = colorOf(BLUEPRINT_COLORS.grid);
       }
       const f = shadeCell(map, flat, i, c, r, this.theme);
       if (f) { fl.glyph[i] = glyphOf(f.ch); fl.color[i] = colorOf(f.rgb); }
@@ -347,7 +349,7 @@ export class Renderer {
     const { cellW, cellH, cols } = this.grid;
     if (this.revEpoch !== epoch) {
       cx.setTransform(1, 0, 0, 1, 0, 0);
-      cx.fillStyle = css(BLUEPRINT.bg);
+      cx.fillStyle = css(BLUEPRINT_COLORS.bg);
       cx.fillRect(0, 0, cv.width, cv.height);
       this.prepare(cx);
       const bp = this.looks[Look.Blueprint];
@@ -400,9 +402,9 @@ export class Renderer {
     const x = 16 + this.insets[0], y = this.canvas.clientHeight - 44 - this.insets[1];
     ctx.font = `bold ${Math.round(this.grid.spec.fontSize * 1.6)}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
     const w = Math.max(ctx.measureText(text).width, 160) + 24;
-    ctx.fillStyle = "rgba(10,26,52,0.82)";
+    ctx.fillStyle = LABEL_BG;
     ctx.fillRect(x - 8, y - 8, w, 38);
-    ctx.fillStyle = css(BLUEPRINT.label);
+    ctx.fillStyle = LABEL_FG;
     ctx.fillText(text, x, y);
     ctx.fillRect(x, y + 24, (w - 24) * (state.step < 0 ? 0 : state.progress), 2);
     ctx.font = this.font;
@@ -639,9 +641,9 @@ export class Renderer {
 
   drawDebug(lines: readonly string[]): void {
     const { ctx } = this;
-    ctx.fillStyle = "rgba(0,0,0,0.7)";
+    ctx.fillStyle = OVERLAY_BG;
     ctx.fillRect(8, 8, 260, 12 + lines.length * 14);
-    ctx.fillStyle = "#9fe";
+    ctx.fillStyle = OVERLAY_FG;
     for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 16, 14 + i * 14);
   }
 }
