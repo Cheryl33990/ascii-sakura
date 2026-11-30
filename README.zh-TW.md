@@ -1,6 +1,10 @@
 # ascii-sakura
 
+[![CI](https://github.com/Cheryl33990/ascii-sakura/actions/workflows/ci.yml/badge.svg)](https://github.com/Cheryl33990/ascii-sakura/actions/workflows/ci.yml)
+
 [English](README.md) | **繁體中文**
+
+**▶ 線上展示：[cheryl33990.github.io/ascii-sakura](https://cheryl33990.github.io/ascii-sakura/)**（另有 [夜櫻](https://cheryl33990.github.io/ascii-sakura/night)、[紙張](https://cheryl33990.github.io/ascii-sakura/paper)、[藍圖](https://cheryl33990.github.io/ascii-sakura/blueprint)）
 
 櫻花林河道的櫻吹雪，全部用 ASCII 字元畫在 Canvas 上。花瓣從樹冠飄落、被陣風捲起、落進河裡隨水漂走，也會在小路上慢慢堆積。
 
