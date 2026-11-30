@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- A five-petal sakura blossom on the night sky; each petal has the notched tip of a cherry petal. -->
+  <rect width="64" height="64" rx="14" fill="#0b0a10"/>
+  <g transform="translate(32 33)" fill="#f2a7c3">
+    <path id="p" d="M0 -3 C -9 -9 -9 -21 -3 -25 L 0 -21 L 3 -25 C 9 -21 9 -9 0 -3 Z"/>
+    <use href="#p" transform="rotate(72)"/>
+    <use href="#p" transform="rotate(144)"/>
+    <use href="#p" transform="rotate(216)"/>
+    <use href="#p" transform="rotate(288)"/>
+    <circle r="3.5" fill="#fff3f7"/>
+  </g>
+</svg>
